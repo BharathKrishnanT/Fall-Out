@@ -1,0 +1,690 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import type {
+  ChatMessage,
+  CraftedItemId,
+  EscapeMode,
+  GameHudSnapshot,
+  PlayMode,
+  RemotePlayerState,
+  WeatherType,
+} from './game/types';
+import {
+  DEFAULT_RADIATION_TIME_SEC,
+  computeProximityReception,
+  createEmptyInventory,
+  createInitialTools,
+  createInitialVitals,
+} from './game/rules';
+import { ChernobylEngine } from './game/world/ChernobylEngine';
+import { ProximityVoiceManager } from './game/voice';
+import { TitleScreen } from './components/TitleScreen';
+import { IntroCutscene } from './components/IntroCutscene';
+import { GameHud } from './components/GameHud';
+import { CraftingModal } from './components/CraftingModal';
+import { MultiplayerModal } from './components/MultiplayerModal';
+import { GenieReconModal } from './components/GenieReconModal';
+import { FinalCutsceneOverlay } from './components/FinalCutsceneOverlay';
+import { PauseAndOutcomeModals } from './components/PauseAndOutcomeModals';
+
+const INITIAL_HUD: GameHudSnapshot = {
+  phase: 'title',
+  playMode: 'bots',
+  escapeMode: 'truck',
+  cameraMode: 'first_person',
+  fillWithBots: true,
+  weather: 'mist',
+  radiationTimeLeft: DEFAULT_RADIATION_TIME_SEC,
+  geigerCpm: 45,
+  vitals: createInitialVitals(),
+  stamina: 100,
+  flashlightOn: true,
+  flashlightBattery: 100,
+  breakers: [false, false, false],
+  powerRestored: false,
+  inventory: createEmptyInventory(),
+  tools: createInitialTools(),
+  craftedParts: [],
+  installedParts: [],
+  creatureDistance: 45,
+  creatureState: 'patrol',
+  nearbyPrompt: null,
+  interactTargetId: null,
+  squad: [],
+  roomCode: null,
+  playerPos: { x: 0, z: 26, yaw: 0 },
+  elapsedSec: 0,
+  causeOfDeath: null,
+  lastEventBanner: null,
+  endingKind: null,
+  endingCutsceneProgress: 0,
+};
+
+interface SerializedRoomPayload {
+  code: string;
+  hostId?: string;
+  escapeMode: EscapeMode;
+  fillWithBots?: boolean;
+  started?: boolean;
+  players: RemotePlayerState[];
+}
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<ChernobylEngine | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+  const voiceRef = useRef<ProximityVoiceManager>(new ProximityVoiceManager());
+
+  const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
+  const [playMode, setPlayMode] = useState<PlayMode>('bots');
+  const [escapeMode, setEscapeMode] = useState<EscapeMode>('truck');
+  const [fillWithBots, setFillWithBots] = useState(true);
+  const [craftingOpen, setCraftingOpen] = useState(false);
+  const [mpModalOpen, setMpModalOpen] = useState(false);
+  const [genieOpen, setGenieOpen] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [micActive, setMicActive] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [roomPlayers, setRoomPlayers] = useState<Array<{ id: string; name: string }>>([]);
+  const [mpError, setMpError] = useState<string | null>(null);
+
+  const playerPosRef = useRef({ x: 0, z: 26, yaw: 0 });
+  const roomPlayersRef = useRef<Array<{ id: string; name: string }>>([]);
+  const roomCodeRef = useRef<string | null>(null);
+  const playModeRef = useRef<PlayMode>('bots');
+  const escapeModeRef = useRef<EscapeMode>('truck');
+  const fillWithBotsRef = useRef(true);
+
+  useEffect(() => {
+    roomPlayersRef.current = roomPlayers;
+  }, [roomPlayers]);
+
+  useEffect(() => {
+    roomCodeRef.current = roomCode;
+  }, [roomCode]);
+
+  useEffect(() => {
+    playModeRef.current = playMode;
+  }, [playMode]);
+
+  useEffect(() => {
+    escapeModeRef.current = escapeMode;
+  }, [escapeMode]);
+
+  useEffect(() => {
+    fillWithBotsRef.current = fillWithBots;
+  }, [fillWithBots]);
+
+  const appendChat = useCallback((msg: ChatMessage) => {
+    setChatMessages((prev) => [...prev.slice(-24), msg]);
+  }, []);
+
+  // Mount Three.js + Jolt + Yuka engine ONCE inside dedicated sibling ref container
+  useEffect(() => {
+    const mountEl = canvasMountRef.current;
+    if (!mountEl) return;
+
+    const engine = new ChernobylEngine(mountEl, {
+      onHudUpdate: (snapshot) => {
+        playerPosRef.current = snapshot.playerPos;
+        setHud(snapshot);
+      },
+      onBotChat: (senderName, text, distanceMeters, emotionTier) => {
+        appendChat({
+          id: `bot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          senderId: senderName,
+          senderName,
+          text,
+          channel: 'proximity',
+          reception: computeProximityReception(distanceMeters, 'proximity'),
+          distanceMeters,
+          isBot: true,
+          emotionTier,
+          timestamp: Date.now(),
+        });
+      },
+      onSystemChat: (text) => {
+        appendChat({
+          id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          senderId: 'system',
+          senderName: 'Sector Comms',
+          text,
+          channel: 'system',
+          timestamp: Date.now(),
+        });
+      },
+      onLocalMoveBroadcast: (state) => {
+        if (socketRef.current?.connected) {
+          socketRef.current.emit('player:move', {
+            ...state,
+            speaking: voiceRef.current.isMicEnabled(),
+          });
+        }
+      },
+      onBreakerRepaired: (index) => {
+        socketRef.current?.emit('world:breaker', { index });
+      },
+      onPartInstalled: (partId) => {
+        socketRef.current?.emit('world:install_part', { partId });
+      },
+      onWeatherChanged: (weather) => {
+        socketRef.current?.emit('world:weather', { weather });
+      },
+      onReviveRemotePlayer: (targetId) => {
+        socketRef.current?.emit('player:revive_target', { targetId });
+      },
+    });
+
+    engineRef.current = engine;
+
+    // Support ?autostart=1&mode=truck|helicopter|railway&play=solo|bots|multiplayer&view=1p|3p
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const modeParam = params.get('mode');
+      const playParam = params.get('play');
+      const viewParam = params.get('view');
+      const startEscape: EscapeMode =
+        modeParam === 'helicopter' || modeParam === 'railway' ? modeParam : 'truck';
+      const startPlay: PlayMode =
+        playParam === 'solo' || playParam === 'multiplayer' ? playParam : 'bots';
+      setPlayMode(startPlay);
+      setEscapeMode(startEscape);
+      engine.resetSimulation(startPlay, startEscape, null, true, 1);
+      if (viewParam === '3p') {
+        engine.setCameraMode('third_person');
+      }
+      const endingParam = params.get('ending');
+      if (
+        endingParam === 'victory_truck' ||
+        endingParam === 'victory_helicopter' ||
+        endingParam === 'victory_railway' ||
+        endingParam === 'gameover_creature' ||
+        endingParam === 'gameover_radiation'
+      ) {
+        engine.startEndingCutscene(endingParam);
+      } else {
+        engine.setPhase('playing');
+      }
+    }
+
+    return () => {
+      voiceRef.current.stop();
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [appendChat]);
+
+  const ensureSocket = useCallback(() => {
+    if (socketRef.current) return socketRef.current;
+    const socket = io({ transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+    voiceRef.current.attachSocket(socket);
+
+    socket.on('player:joined', ({ player }: { player: RemotePlayerState }) => {
+      setRoomPlayers((prev) =>
+        prev.some((p) => p.id === player.id) ? prev : [...prev, { id: player.id, name: player.name }],
+      );
+      engineRef.current?.upsertRemotePlayer(player);
+      appendChat({
+        id: `sys-join-${Date.now()}`,
+        senderId: 'system',
+        senderName: 'Sector Comms',
+        text: `${player.name} joined the squad.`,
+        channel: 'system',
+        timestamp: Date.now(),
+      });
+    });
+
+    socket.on('player:left', ({ playerId }: { playerId: string }) => {
+      setRoomPlayers((prev) => prev.filter((p) => p.id !== playerId));
+      engineRef.current?.removeRemotePlayer(playerId);
+    });
+
+    socket.on('player:updated', ({ player }: { player: RemotePlayerState }) => {
+      engineRef.current?.upsertRemotePlayer(player);
+      voiceRef.current.updateSpatialPositions(playerPosRef.current, [
+        { id: player.id, x: player.x, z: player.z },
+      ]);
+    });
+
+    socket.on('room:updated', ({ room }: { room: SerializedRoomPayload }) => {
+      setEscapeMode(room.escapeMode);
+      if (typeof room.fillWithBots === 'boolean') {
+        setFillWithBots(room.fillWithBots);
+      }
+      setRoomPlayers(room.players.map((p) => ({ id: p.id, name: p.name })));
+      engineRef.current?.previewEscapeMode(room.escapeMode);
+    });
+
+    socket.on('room:started', ({ room }: { room: SerializedRoomPayload }) => {
+      const nextFill = room.fillWithBots !== false;
+      setMpModalOpen(false);
+      setGenieOpen(false);
+      setCraftingOpen(false);
+      setChatMessages([]);
+      setPlayMode('multiplayer');
+      setEscapeMode(room.escapeMode);
+      setFillWithBots(nextFill);
+      setRoomCode(room.code);
+      setRoomPlayers(room.players.map((p) => ({ id: p.id, name: p.name })));
+      engineRef.current?.resetSimulation(
+        'multiplayer',
+        room.escapeMode,
+        room.code,
+        nextFill,
+        room.players.length,
+      );
+      room.players.forEach((p) => {
+        if (p.id !== socket.id) {
+          engineRef.current?.upsertRemotePlayer(p);
+        }
+      });
+      engineRef.current?.setPhase('cutscene');
+    });
+
+    socket.on('world:breakers_sync', ({ breakers }: { breakers: [boolean, boolean, boolean] }) => {
+      engineRef.current?.syncRemoteBreakers(breakers);
+    });
+
+    socket.on('world:parts_sync', ({ installedParts }: { installedParts: CraftedItemId[] }) => {
+      engineRef.current?.syncRemoteInstalledParts(installedParts);
+    });
+
+    socket.on('world:weather_sync', ({ weather }: { weather: WeatherType }) => {
+      engineRef.current?.setWeather(weather, false);
+    });
+
+    socket.on('player:revived', ({ targetId }: { targetId: string }) => {
+      if (targetId === socket.id) {
+        engineRef.current?.triggerRevivedByTeammate();
+      }
+    });
+
+    socket.on(
+      'chat:message',
+      (payload: {
+        id: string;
+        senderId: string;
+        senderName: string;
+        text: string;
+        channel: 'proximity' | 'radio';
+        origin: { x: number; z: number };
+        timestamp: number;
+      }) => {
+        const pos = playerPosRef.current;
+        const dist = Math.round(Math.hypot(payload.origin.x - pos.x, payload.origin.z - pos.z));
+        const reception = computeProximityReception(dist, payload.channel);
+        appendChat({
+          id: payload.id,
+          senderId: payload.senderId,
+          senderName: payload.senderName,
+          text: payload.text,
+          channel: payload.channel,
+          reception,
+          distanceMeters: dist,
+          timestamp: payload.timestamp,
+        });
+      },
+    );
+
+    return socket;
+  }, [appendChat]);
+
+  const handleSelectPlayMode = useCallback((nextMode: PlayMode) => {
+    if (nextMode !== 'multiplayer' && roomCodeRef.current) {
+      socketRef.current?.emit('room:leave');
+      setRoomCode(null);
+      setRoomPlayers([]);
+    }
+    setPlayMode(nextMode);
+  }, []);
+
+  const handleSelectEscapeMode = useCallback((nextMode: EscapeMode) => {
+    setEscapeMode(nextMode);
+    engineRef.current?.previewEscapeMode(nextMode);
+    if (socketRef.current?.connected && roomCodeRef.current) {
+      socketRef.current.emit('room:update_settings', { escapeMode: nextMode });
+    }
+  }, []);
+
+  const handleToggleFillBots = useCallback((nextFill: boolean) => {
+    setFillWithBots(nextFill);
+    if (socketRef.current?.connected && roomCodeRef.current) {
+      socketRef.current.emit('room:update_settings', { fillWithBots: nextFill });
+    }
+  }, []);
+
+  const launchLocalSimulation = useCallback(
+    (
+      nextPlayMode: PlayMode,
+      nextEscapeMode: EscapeMode,
+      nextRoomCode: string | null,
+      nextFillBots: boolean,
+      humanCount: number,
+    ) => {
+      setMpModalOpen(false);
+      setGenieOpen(false);
+      setCraftingOpen(false);
+      setChatMessages([]);
+      engineRef.current?.resetSimulation(
+        nextPlayMode,
+        nextEscapeMode,
+        nextRoomCode,
+        nextFillBots,
+        humanCount,
+      );
+      engineRef.current?.setPhase('cutscene');
+    },
+    [],
+  );
+
+  const handleStartMission = useCallback(() => {
+    const activePlay = playModeRef.current;
+    const activeEscape = escapeModeRef.current;
+    const activeFill = fillWithBotsRef.current;
+    const activeCode = roomCodeRef.current;
+
+    if (activePlay === 'multiplayer') {
+      const socket = ensureSocket();
+      if (activeCode && socket.connected) {
+        socket.emit('room:start', (resp?: { ok: boolean }) => {
+          if (!resp?.ok) {
+            launchLocalSimulation(
+              'multiplayer',
+              activeEscape,
+              activeCode,
+              activeFill,
+              Math.max(1, roomPlayersRef.current.length),
+            );
+          }
+        });
+        return;
+      }
+      // User picked 4P Online and clicked Start Mission without creating a room first — auto-host room
+      setMpError(null);
+      socket.emit(
+        'room:create',
+        { playerName: 'Operator-1', escapeMode: activeEscape, fillWithBots: activeFill },
+        (resp: { ok: boolean; room?: SerializedRoomPayload; error?: string }) => {
+          if (resp?.ok && resp.room) {
+            setRoomCode(resp.room.code);
+            setRoomPlayers(resp.room.players.map((p) => ({ id: p.id, name: p.name })));
+            socket.emit('room:start');
+          } else {
+            launchLocalSimulation('multiplayer', activeEscape, null, activeFill, 1);
+          }
+        },
+      );
+      return;
+    }
+
+    launchLocalSimulation(activePlay, activeEscape, null, activeFill, 1);
+  }, [ensureSocket, launchLocalSimulation]);
+
+  const handleFinishCutscene = useCallback(() => {
+    engineRef.current?.setPhase('playing');
+    const hasBots =
+      playModeRef.current === 'bots' ||
+      (playModeRef.current === 'multiplayer' &&
+        fillWithBotsRef.current &&
+        roomPlayersRef.current.length < 4);
+    if (hasBots) {
+      appendChat({
+        id: `intro-bot-${Date.now()}`,
+        senderId: 'bot_volkov',
+        senderName: 'Sgt. Volkov',
+        text: 'Power is out across Sector 4. Creatures are hunting the whole squad — stay sharp and command us via chat!',
+        channel: 'proximity',
+        reception: 'clear',
+        distanceMeters: 4,
+        isBot: true,
+        timestamp: Date.now(),
+      });
+    }
+  }, [appendChat]);
+
+  const handleRestart = useCallback(() => {
+    setCraftingOpen(false);
+    setChatMessages([]);
+    engineRef.current?.resetSimulation(
+      playMode,
+      escapeMode,
+      roomCode,
+      fillWithBots,
+      Math.max(1, roomPlayers.length),
+    );
+    engineRef.current?.setPhase('playing');
+  }, [playMode, escapeMode, roomCode, fillWithBots, roomPlayers.length]);
+
+  const handleReturnTitle = useCallback(() => {
+    setCraftingOpen(false);
+    engineRef.current?.setPhase('title');
+  }, []);
+
+  const handleToggleVoice = useCallback(async () => {
+    const peerIds = roomPlayersRef.current
+      .map((p) => p.id)
+      .filter((id) => id !== socketRef.current?.id);
+    const res = await voiceRef.current.toggleMicrophone(socketRef.current, peerIds);
+    setMicActive(res.active);
+    if (res.error) {
+      appendChat({
+        id: `voice-err-${Date.now()}`,
+        senderId: 'system',
+        senderName: 'Voice Comms',
+        text: res.error,
+        channel: 'system',
+        timestamp: Date.now(),
+      });
+    }
+  }, [appendChat]);
+
+  const handleSendChat = useCallback(
+    (text: string, channel: 'proximity' | 'radio') => {
+      if (playMode === 'multiplayer' && socketRef.current?.connected && roomCode) {
+        socketRef.current.emit('chat:send', { text, channel });
+      } else {
+        appendChat({
+          id: `local-${Date.now()}`,
+          senderId: 'local',
+          senderName: 'You',
+          text,
+          channel,
+          reception: 'clear',
+          distanceMeters: 0,
+          timestamp: Date.now(),
+        });
+      }
+      engineRef.current?.handlePlayerChatCommand(text);
+    },
+    [playMode, roomCode, appendChat],
+  );
+
+  // Global keyboard shortcuts for Pause [Esc/P], Craft [C], Mute [M], Voice [V]
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (hud.phase === 'ending_cutscene' && (e.code === 'Escape' || e.code === 'Space')) {
+        e.preventDefault();
+        engineRef.current?.skipEndingCutscene();
+        return;
+      }
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (craftingOpen) {
+          setCraftingOpen(false);
+          return;
+        }
+        if (hud.phase === 'playing') {
+          engineRef.current?.setPhase('paused');
+        } else if (hud.phase === 'paused') {
+          engineRef.current?.setPhase('playing');
+        }
+      } else if (e.code === 'KeyC' && hud.phase === 'playing') {
+        setCraftingOpen((v) => !v);
+      } else if (e.code === 'KeyM' && hud.phase === 'playing') {
+        if (engineRef.current) setMuted(engineRef.current.toggleMute());
+      } else if (e.code === 'KeyV' && hud.phase === 'playing') {
+        void handleToggleVoice();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hud.phase, craftingOpen, handleToggleVoice]);
+
+  const handleCreateRoom = (playerName: string, mode: EscapeMode) => {
+    setMpError(null);
+    const socket = ensureSocket();
+    socket.emit(
+      'room:create',
+      { playerName, escapeMode: mode, fillWithBots: fillWithBotsRef.current },
+      (resp: { ok: boolean; room?: SerializedRoomPayload; error?: string }) => {
+        if (!resp.ok || !resp.room) {
+          setMpError(resp.error || 'Could not create room.');
+          return;
+        }
+        setPlayMode('multiplayer');
+        setEscapeMode(resp.room.escapeMode);
+        if (typeof resp.room.fillWithBots === 'boolean') {
+          setFillWithBots(resp.room.fillWithBots);
+        }
+        setRoomCode(resp.room.code);
+        setRoomPlayers(resp.room.players.map((p) => ({ id: p.id, name: p.name })));
+        engineRef.current?.previewEscapeMode(resp.room.escapeMode);
+      },
+    );
+  };
+
+  const handleJoinRoom = (code: string, playerName: string) => {
+    setMpError(null);
+    const socket = ensureSocket();
+    socket.emit(
+      'room:join',
+      { code, playerName },
+      (resp: { ok: boolean; room?: SerializedRoomPayload; error?: string }) => {
+        if (!resp.ok || !resp.room) {
+          setMpError(resp.error || 'Room join failed.');
+          return;
+        }
+        setPlayMode('multiplayer');
+        setEscapeMode(resp.room.escapeMode);
+        if (typeof resp.room.fillWithBots === 'boolean') {
+          setFillWithBots(resp.room.fillWithBots);
+        }
+        setRoomCode(resp.room.code);
+        setRoomPlayers(resp.room.players.map((p) => ({ id: p.id, name: p.name })));
+        engineRef.current?.previewEscapeMode(resp.room.escapeMode);
+        resp.room.players.forEach((p) => {
+          if (p.id !== socket.id) engineRef.current?.upsertRemotePlayer(p);
+        });
+      },
+    );
+  };
+
+  return (
+    <div
+      className="relative w-screen h-screen overflow-hidden bg-[#0b0d0e]"
+      data-phase={hud.phase}
+      data-play-mode={hud.playMode}
+      data-escape-mode={hud.escapeMode}
+      data-player-x={hud.playerPos.x.toFixed(2)}
+      data-player-z={hud.playerPos.z.toFixed(2)}
+      data-player-yaw={hud.playerPos.yaw.toFixed(3)}
+      data-creature-state={hud.creatureState}
+      data-creature-dist={hud.creatureDistance}
+      data-ending-kind={hud.endingKind ?? ''}
+    >
+      {/* Isolated WebGL Canvas Mount Container — never re-renders on HUD state changes */}
+      <div ref={canvasMountRef} data-testid="three-canvas-mount" className="fixed inset-0 w-full h-full" />
+
+      {hud.phase === 'title' && (
+        <TitleScreen
+          playMode={playMode}
+          escapeMode={escapeMode}
+          roomCode={roomCode}
+          fillWithBots={fillWithBots}
+          connectedCount={roomPlayers.length}
+          onSelectPlayMode={handleSelectPlayMode}
+          onSelectEscapeMode={handleSelectEscapeMode}
+          onStartMission={handleStartMission}
+          onOpenMultiplayer={() => setMpModalOpen(true)}
+          onOpenGenieRecon={() => setGenieOpen(true)}
+        />
+      )}
+
+      {hud.phase === 'cutscene' && (
+        <IntroCutscene escapeMode={escapeMode} onComplete={handleFinishCutscene} />
+      )}
+
+      {hud.phase === 'ending_cutscene' && hud.endingKind && (
+        <FinalCutsceneOverlay
+          endingKind={hud.endingKind}
+          progress={hud.endingCutsceneProgress}
+          onSkip={() => engineRef.current?.skipEndingCutscene()}
+        />
+      )}
+
+      {hud.phase === 'playing' && (
+        <GameHud
+          hud={hud}
+          muted={muted}
+          micActive={micActive}
+          chatMessages={chatMessages}
+          onToggleCrafting={() => setCraftingOpen((v) => !v)}
+          onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
+          onToggleVoice={() => void handleToggleVoice()}
+          onToggleMute={() => {
+            if (engineRef.current) setMuted(engineRef.current.toggleMute());
+          }}
+          onPause={() => engineRef.current?.setPhase('paused')}
+          onUseFirstAid={() => engineRef.current?.useFirstAidKit()}
+          onUseAntiRad={() => engineRef.current?.useAntiRadMedicine()}
+          onInteract={() => engineRef.current?.performInteract()}
+          onCycleWeather={(w) => engineRef.current?.setWeather(w)}
+          onSendChat={handleSendChat}
+          onLockPointer={() => engineRef.current?.requestPointerLock()}
+        />
+      )}
+
+      {craftingOpen && hud.phase === 'playing' && (
+        <CraftingModal
+          hud={hud}
+          onCraft={(id) => {
+            engineRef.current?.craftItem(id);
+          }}
+          onClose={() => setCraftingOpen(false)}
+        />
+      )}
+
+      {mpModalOpen && (
+        <MultiplayerModal
+          escapeMode={escapeMode}
+          fillWithBots={fillWithBots}
+          activeRoomCode={roomCode}
+          connectedPlayers={roomPlayers}
+          error={mpError}
+          onSelectEscapeMode={handleSelectEscapeMode}
+          onToggleFillBots={handleToggleFillBots}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLaunchMission={handleStartMission}
+          onClose={() => setMpModalOpen(false)}
+        />
+      )}
+
+      {genieOpen && <GenieReconModal onClose={() => setGenieOpen(false)} />}
+
+      <PauseAndOutcomeModals
+        hud={hud}
+        onResume={() => engineRef.current?.setPhase('playing')}
+        onRestart={handleRestart}
+        onReturnTitle={handleReturnTitle}
+      />
+    </div>
+  );
+}

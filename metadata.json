@@ -1,0 +1,6 @@
+{
+  "name": "SECTOR 4: BLACKOUT",
+  "description": "Chernobyl 3D multiplayer survival horror featuring power restoration, three escape vehicle modes with multi-stage crafting, dynamic weather, AI creature stalking, interactive squad bots, proximity voice/text chat, and Genie 4 Zone Recon.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
