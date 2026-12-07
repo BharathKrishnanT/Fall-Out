@@ -19,9 +19,9 @@ import {
   type CreatureTargetCandidate,
 } from './physicsAndAi';
 
-test('all 15 imported Poly Haven 3D glTF assets and external buffer/texture URIs exist on disk', () => {
+test('all 23 imported Poly Haven 3D glTF assets and external buffer/texture URIs exist on disk', () => {
   const assetIds = Object.keys(IMPORTED_ASSET_MANIFEST) as ImportedAssetId[];
-  assert.equal(assetIds.length, 15, 'Expected 15 imported photogrammetry models');
+  assert.equal(assetIds.length, 23, 'Expected 23 imported photogrammetry models');
 
   const publicDir = path.resolve(process.cwd(), 'public');
   let missingCount = 0;
@@ -78,6 +78,32 @@ test('all 15 imported Poly Haven 3D glTF assets and external buffer/texture URIs
       itemPos1: new THREE.Vector3(15, 0.9, -13),
       itemPos2: new THREE.Vector3(13, 0.9, -13),
       propPos: new THREE.Vector3(14, 0, -11),
+    },
+    {
+      buildingId: 'b_bunker',
+      buildingName: 'Medical Bunker',
+      floorY: 0,
+      benchTopPos: new THREE.Vector3(0, 0.9, -20),
+      safePos: new THREE.Vector3(-2, 0, -20),
+      safeRotY: 0,
+      boxPos: new THREE.Vector3(2, 0, -22),
+      boxRotY: 0,
+      itemPos1: new THREE.Vector3(-1, 0.9, -21),
+      itemPos2: new THREE.Vector3(1, 0.9, -21),
+      propPos: new THREE.Vector3(0, 0, -19),
+    },
+    {
+      buildingId: 'crafting_workshop',
+      buildingName: 'Sector 4 Crafting Workshop',
+      floorY: 0,
+      benchTopPos: new THREE.Vector3(-11.5, 0.9, 18.2),
+      safePos: new THREE.Vector3(-13.5, 0, 17.2),
+      safeRotY: 0.45,
+      boxPos: new THREE.Vector3(-9.5, 0, 17.2),
+      boxRotY: 0.45,
+      itemPos1: new THREE.Vector3(-12.5, 0.9, 18.2),
+      itemPos2: new THREE.Vector3(-10.5, 0.9, 18.2),
+      propPos: new THREE.Vector3(-11.5, 0, 19.6),
     },
   ];
   const placements = buildSector4AssetPlacements(sampleAnchors);

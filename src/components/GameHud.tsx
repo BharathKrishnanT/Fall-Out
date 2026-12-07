@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import type { ChatMessage, GameHudSnapshot, WeatherType } from '../game/types';
 import {
+  CRAFTING_WORKSHOP_LOCATION,
   QUICK_MESSAGES,
   WEATHER_CONFIGS,
   WEATHER_ORDER,
   formatClock,
+  getCompassBearing,
   getPlayModeRules,
 } from '../game/rules';
 import { buildModeChecklist } from '../game/missionChecklist';
@@ -70,6 +72,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   const isCriticalRad = hud.radiationTimeLeft < 180;
   const isInjured = hud.vitals.status === 'injured';
   const creatureNear = hud.creatureDistance < 18;
+  const workshopDir = getCompassBearing(
+    hud.playerPos.x,
+    hud.playerPos.z,
+    CRAFTING_WORKSHOP_LOCATION.x,
+    CRAFTING_WORKSHOP_LOCATION.z,
+  );
   const missionChecklist = buildModeChecklist({
     escapeMode: hud.escapeMode,
     playMode: hud.playMode,
@@ -80,6 +88,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     craftedParts: hud.craftedParts,
     installedParts: hud.installedParts,
     playerPos: hud.playerPos,
+    nearCraftingWorkshop: hud.nearCraftingWorkshop,
   });
 
   const handleChatSubmit = (e: React.FormEvent) => {
@@ -129,9 +138,9 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Top-Center Event Notification Banner (only when active) */}
+      {/* Top-Center Event Notification Banner (cleared below top action toolbar) */}
       {hud.lastEventBanner && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 max-w-md px-3.5 py-1.5 bg-[#101314]/92 border border-[#d49b2a]/45 text-xs font-medium text-[#f2f4ef] text-center rounded-sm">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 max-w-md px-3.5 py-1.5 bg-[#101314]/92 border border-[#d49b2a]/45 text-xs font-medium text-[#f2f4ef] text-center rounded-sm shadow-lg">
           {hud.lastEventBanner}
         </div>
       )}
@@ -405,15 +414,31 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             tabIndex={-1}
+            data-testid="workshop-locator-btn"
             onClick={(e) => {
               e.currentTarget.blur();
               onToggleCrafting();
             }}
-            aria-label="Open Crafting Bench"
-            className="flex items-center gap-1.5 px-2.5 h-9 bg-[#0e1112]/88 hover:bg-[#1c2123] border border-[#d49b2a]/50 text-xs font-semibold text-[#f2f4ef] rounded-sm cursor-pointer whitespace-nowrap"
+            aria-label={
+              hud.nearCraftingWorkshop
+                ? 'Open Sector 4 Crafting Workshop'
+                : `Locate Sector 4 Crafting Workshop (${hud.workshopDistanceMeters}m ${workshopDir})`
+            }
+            title={
+              hud.nearCraftingWorkshop
+                ? 'Inside Crafting Workshop — open workbench'
+                : `Visit Sector 4 Crafting Workshop (${hud.workshopDistanceMeters}m ${workshopDir}) to craft`
+            }
+            className={`flex items-center gap-1.5 px-2.5 h-9 border text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap transition-colors ${
+              hud.nearCraftingWorkshop
+                ? 'bg-[#2a210f]/95 hover:bg-[#382c13] border-[#d49b2a] text-[#f5d27a]'
+                : 'bg-[#0e1112]/88 hover:bg-[#1c2123] border-white/15 text-[#c5cac4]'
+            }`}
           >
-            <Wrench className="w-3.5 h-3.5 text-[#d49b2a]" />
-            Craft [C]
+            <Wrench className={`w-3.5 h-3.5 ${hud.nearCraftingWorkshop ? 'text-[#f5d27a]' : 'text-[#d49b2a]'}`} />
+            {hud.nearCraftingWorkshop
+              ? 'Workshop [E]'
+              : `Workshop ${hud.workshopDistanceMeters}m ${workshopDir}`}
           </button>
 
           <button

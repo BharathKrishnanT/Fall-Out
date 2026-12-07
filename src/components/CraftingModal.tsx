@@ -21,14 +21,15 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onCl
     <div className="fixed inset-0 z-30 bg-[#07090a]/85 flex items-center justify-center p-4">
       <div
         role="dialog"
-        aria-label="Field Crafting Bench"
+        aria-label="Sector 4 Crafting Workshop"
+        data-testid="crafting-workshop-modal"
         className="w-full max-w-4xl max-h-[88vh] bg-[#111415] border border-white/15 rounded-sm flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-wide text-[#f2f4ef]">
-              Field Assembly & Medical Bench
+              Sector 4 Crafting Workshop
             </h2>
             <p className="text-xs text-[#9ea5a0] mt-0.5">
               Active Route: {routeInfo.vehicleName} ({routeInfo.zoneName}) · Installed {hud.installedParts.length}/3
@@ -38,7 +39,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onCl
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Crafting Bench"
+            aria-label="Close Crafting Workshop"
             className="w-9 h-9 flex items-center justify-center bg-[#1b2022] hover:bg-[#272e31] border border-white/10 text-[#e6e8e4] rounded-sm cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -73,8 +74,8 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onCl
             </div>
 
             <div className="pt-2 text-[11px] leading-relaxed text-[#959c97]">
-              Open steel building doors to search indoor workbenches for Bolt Cutters and a Plasma Cutter, or craft
-              them here to breach chained boxes and armored vault safes.
+              Breach chained supply boxes and armored vault safes across Sector 4 for vehicle spares, First-Aid kits,
+              and Anti-Rad injectors, then bring components back to this Crafting Workshop to assemble extraction parts.
             </div>
           </div>
 

@@ -91,6 +91,21 @@ export const ESCAPE_MODE_INFO: Record<
   },
 };
 
+export const CRAFTING_WORKSHOP_LOCATION = {
+  name: 'Sector 4 Crafting Workshop',
+  x: -11.5,
+  z: 18.2,
+  interactRadius: 7.5,
+} as const;
+
+export function isWithinCraftingWorkshop(
+  x: number,
+  z: number,
+  radius: number = CRAFTING_WORKSHOP_LOCATION.interactRadius,
+): boolean {
+  return Math.hypot(x - CRAFTING_WORKSHOP_LOCATION.x, z - CRAFTING_WORKSHOP_LOCATION.z) <= radius;
+}
+
 export interface PlayModeRules {
   mode: PlayMode;
   label: string;
@@ -407,7 +422,7 @@ export function craftRecipe(
 
 export function applyFirstAid(vitals: PlayerVitalState): { used: boolean; vitals: PlayerVitalState; message: string } {
   if (vitals.firstAidKits <= 0) {
-    return { used: false, vitals, message: 'No First-Aid Kits left. Craft one at the bench.' };
+    return { used: false, vitals, message: 'No First-Aid Kits left. Loot safes/boxes or craft at the Crafting Workshop.' };
   }
   if (vitals.status === 'dead') {
     return { used: false, vitals, message: 'Operator flatlined.' };

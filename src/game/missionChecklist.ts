@@ -7,6 +7,7 @@ import type {
   ToolsMap,
 } from './types';
 import {
+  CRAFTING_WORKSHOP_LOCATION,
   ESCAPE_MODE_INFO,
   RECIPES,
   RESOURCE_META,
@@ -16,6 +17,7 @@ import {
   createInitialTools,
   getCompassBearing,
   getPlayModeRules,
+  isWithinCraftingWorkshop,
 } from './rules';
 
 export interface BreakerLocation {
@@ -82,6 +84,7 @@ export interface BuildChecklistInput {
   craftedParts: CraftedItemId[];
   installedParts: CraftedItemId[];
   playerPos?: { x: number; z: number };
+  nearCraftingWorkshop?: boolean;
 }
 
 function formatBearing(
@@ -168,6 +171,18 @@ export function buildModeChecklist(
     };
   });
 
+  const nearWorkshop =
+    input.nearCraftingWorkshop ??
+    (playerPos ? isWithinCraftingWorkshop(playerPos.x, playerPos.z) : false);
+  const workshopLoc = playerPos
+    ? formatBearing(
+        playerPos,
+        CRAFTING_WORKSHOP_LOCATION.x,
+        CRAFTING_WORKSHOP_LOCATION.z,
+        'West Courtyard',
+      )
+    : 'West Courtyard';
+
   // Section 2: Mode-specific 3 vehicle assemblies
   const partItems: ChecklistItem[] = escapeInfo.requiredParts.map((partId) => {
     const recipe = RECIPES.find((r) => r.id === partId);
@@ -180,7 +195,7 @@ export function buildModeChecklist(
     let statusText = 'Scavenge';
     let detail = recipe
       ? formatIngredientsLine(recipe.ingredients, inventory, isPreview)
-      : 'Scavenge yard & indoor rooms';
+      : 'Scavenge safes, boxes & rooms';
 
     if (isInstalled) {
       status = 'done';
@@ -197,8 +212,10 @@ export function buildModeChecklist(
       )})`;
     } else if (craftableNow) {
       status = 'ready';
-      statusText = 'Craft [C]';
-      detail = `Materials ready — open Craft [C] (${detail})`;
+      statusText = nearWorkshop ? 'Workshop [E]' : 'At Workshop';
+      detail = nearWorkshop
+        ? `At Crafting Workshop — use bench [E] (${detail})`
+        : `Ready — craft at Workshop (${workshopLoc})`;
     }
 
     return {
@@ -271,14 +288,16 @@ export function buildModeChecklist(
   } else if (craftedWaiting) {
     nextAction = `Deliver ${craftedWaiting.label} to ${escapeInfo.zoneName} (${extractLoc}) [E].`;
   } else if (craftablePart) {
-    nextAction = `Press [C] to craft ${craftablePart.label} with your salvage.`;
+    nextAction = nearWorkshop
+      ? `Use the Crafting Workshop bench [E] to assemble ${craftablePart.label}.`
+      : `Visit Crafting Workshop (${workshopLoc}) to assemble ${craftablePart.label}.`;
   } else if (offlineBreaker) {
     const bLoc = formatBearing(playerPos, offlineBreaker.x, offlineBreaker.z, offlineBreaker.zone);
-    nextAction = `Flip ${offlineBreaker.label} (${bLoc}) and loot rooms for parts.`;
+    nextAction = `Flip ${offlineBreaker.label} (${bLoc}) and loot safes & boxes for spares.`;
   } else {
     const missingPart = partItems.find((p) => p.status !== 'done');
     nextAction = missingPart
-      ? `Scavenge crates & safes for ${missingPart.label}, then craft [C].`
+      ? `Loot safes & boxes for ${missingPart.label}, then craft at Workshop (${workshopLoc}).`
       : `Return to ${escapeInfo.zoneName} to launch extraction.`;
   }
 

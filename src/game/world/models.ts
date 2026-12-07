@@ -1,5 +1,71 @@
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import type { EscapeMode } from '../types';
 import type { MaterialLibrary } from './textures';
+
+export interface VehicleModelSpec {
+  url: string;
+  targetLength: number;
+  baseY: number;
+  zOffset: number;
+  tintHex: number;
+  roughnessFloor: number;
+  yawOffset?: number;
+}
+
+/**
+ * Verified local manifest of 3 real standalone PBR 3D extraction vehicle GLB models
+ * in /public/assets/models/vehicles/ (Truck, Helicopter, and Diesel Train Locomotive).
+ */
+export const VEHICLE_MODEL_MANIFEST: Record<EscapeMode, VehicleModelSpec> = {
+  truck: {
+    url: '/assets/models/vehicles/evac_truck.glb',
+    targetLength: 8.2,
+    baseY: 0.0,
+    zOffset: 0.0,
+    tintHex: 0x707760,
+    roughnessFloor: 0.56,
+    yawOffset: 0,
+  },
+  helicopter: {
+    url: '/assets/models/vehicles/evac_helicopter.glb',
+    targetLength: 13.4,
+    baseY: 0.22,
+    zOffset: -0.6,
+    tintHex: 0x6f7868,
+    roughnessFloor: 0.5,
+    yawOffset: Math.PI,
+  },
+  railway: {
+    url: '/assets/models/vehicles/evac_train.glb',
+    targetLength: 9.4,
+    baseY: 0.16,
+    zOffset: 2.3,
+    tintHex: 0x7e8784,
+    roughnessFloor: 0.52,
+    yawOffset: 0,
+  },
+};
+
+const vehicleGltfLoader = new GLTFLoader();
+vehicleGltfLoader.setMeshoptDecoder(MeshoptDecoder);
+const vehicleGltfCache = new Map<string, Promise<GLTF | null>>();
+
+function loadVehicleGltfCached(url: string): Promise<GLTF | null> {
+  const existing = vehicleGltfCache.get(url);
+  if (existing) return existing;
+  const promise = new Promise<GLTF | null>((resolve) => {
+    vehicleGltfLoader.load(
+      url,
+      (gltf) => resolve(gltf),
+      undefined,
+      () => resolve(null),
+    );
+  });
+  vehicleGltfCache.set(url, promise);
+  return promise;
+}
 
 /**
  * Helper to add a soft grounded radial contact shadow disc at y = 0.02
@@ -165,9 +231,13 @@ export function buildPowerBreaker(mats: MaterialLibrary, index: number): Breaker
  */
 export interface EscapeVehicleVisual {
   group: THREE.Group;
+  fallbackShell?: THREE.Group;
+  realModelRoot?: THREE.Group;
+  modelLoaded?: boolean;
   partMeshes: THREE.Object3D[];
   beaconMat: THREE.MeshStandardMaterial;
   rotor?: THREE.Object3D;
+  tailRotor?: THREE.Object3D;
   heliAirframe?: THREE.Group;
   railcarGroup?: THREE.Group;
   blastDoor?: THREE.Mesh;
@@ -178,35 +248,38 @@ export function buildShieldedTruck(mats: MaterialLibrary): EscapeVehicleVisual {
   const group = new THREE.Group();
   addContactShadow(group, mats, 4.6);
 
+  const fallbackShell = new THREE.Group();
+  fallbackShell.name = 'fallback_truck_shell';
+
   // Chassis frame
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.45, 7.6), mats.darkSteel);
   chassis.position.set(0, 1.05, 0);
   chassis.castShadow = true;
-  group.add(chassis);
+  fallbackShell.add(chassis);
 
   // Cab body
   const cab = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.95, 2.3), mats.rustMetal);
   cab.position.set(0, 2.15, 2.4);
   cab.castShadow = true;
   cab.receiveShadow = true;
-  group.add(cab);
+  fallbackShell.add(cab);
 
   // Windshield glass
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.78, 0.12), mats.glassCanopy);
   windshield.position.set(0, 2.55, 3.56);
-  group.add(windshield);
+  fallbackShell.add(windshield);
 
   // Rear cargo shelter box
   const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.52, 2.15, 4.6), mats.rustMetal);
   cargo.position.set(0, 2.35, -1.35);
   cargo.castShadow = true;
   cargo.receiveShadow = true;
-  group.add(cargo);
+  fallbackShell.add(cargo);
 
   // Front hazard bumper
   const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.42, 0.42), mats.hazardStripe);
   bumper.position.set(0, 1.0, 3.85);
-  group.add(bumper);
+  fallbackShell.add(bumper);
 
   // 6 composite wheels (tire + recessed steel hub)
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1d, roughness: 0.9, metalness: 0.05 });
@@ -220,12 +293,13 @@ export function buildShieldedTruck(mats: MaterialLibrary): EscapeVehicleVisual {
       const tire = new THREE.Mesh(tireGeo, tireMat);
       tire.position.set(xPos, 0.62, zPos);
       tire.castShadow = true;
-      group.add(tire);
+      fallbackShell.add(tire);
       const hub = new THREE.Mesh(hubGeo, mats.darkSteel);
       hub.position.set(xPos, 0.62, zPos);
-      group.add(hub);
+      fallbackShell.add(hub);
     }
   }
+  group.add(fallbackShell);
 
   // Dynamic craftable/installable upgrade parts (hidden until installed!)
   // Part 0: Lead-lined armored grille & side skirts
@@ -277,7 +351,7 @@ export function buildShieldedTruck(mats: MaterialLibrary): EscapeVehicleVisual {
   hitProxy.userData = { interactId: 'escape_truck', kind: 'escape', escapeMode: 'truck' };
   group.add(hitProxy);
 
-  return { group, partMeshes: [leadArmorGroup, dieselGroup, ignitionGroup], beaconMat, hitProxy };
+  return { group, fallbackShell, partMeshes: [leadArmorGroup, dieselGroup, ignitionGroup], beaconMat, hitProxy };
 }
 
 /**
@@ -294,35 +368,37 @@ export function buildEvacHelicopter(mats: MaterialLibrary): EscapeVehicleVisual 
   group.add(pad);
 
   const heliAirframe = new THREE.Group();
+  const fallbackShell = new THREE.Group();
+  fallbackShell.name = 'fallback_helicopter_shell';
 
   // Tapered fuselage hull
   const hull = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.1, 6.4), mats.rustMetal);
   hull.position.set(0, 2.05, 0.4);
   hull.castShadow = true;
   hull.receiveShadow = true;
-  heliAirframe.add(hull);
+  fallbackShell.add(hull);
 
   // Rounded nose cockpit + glass canopy
   const nose = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 1.9, 14), mats.rustMetal);
   nose.rotation.x = Math.PI / 2;
   nose.position.set(0, 1.85, 4.1);
-  heliAirframe.add(nose);
+  fallbackShell.add(nose);
 
   const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mats.glassCanopy);
   canopy.rotation.x = Math.PI / 2.2;
   canopy.position.set(0, 2.35, 3.8);
-  heliAirframe.add(canopy);
+  fallbackShell.add(canopy);
 
   // Tail boom + vertical stabilizer + tail rotor
   const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.65, 5.8, 10), mats.rustMetal);
   tailBoom.rotation.x = Math.PI / 2;
   tailBoom.position.set(0, 2.4, -5.2);
   tailBoom.castShadow = true;
-  heliAirframe.add(tailBoom);
+  fallbackShell.add(tailBoom);
 
   const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.9, 1.1), mats.hazardStripe);
   tailFin.position.set(0, 3.15, -7.8);
-  heliAirframe.add(tailFin);
+  fallbackShell.add(tailFin);
 
   // Landing gear struts + wheels
   for (const [x, z] of [
@@ -332,14 +408,14 @@ export function buildEvacHelicopter(mats: MaterialLibrary): EscapeVehicleVisual 
   ]) {
     const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 8), mats.darkSteel);
     strut.position.set(x, 0.75, z);
-    heliAirframe.add(strut);
+    fallbackShell.add(strut);
     const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12), mats.darkSteel);
     wheel.rotation.z = Math.PI / 2;
     wheel.position.set(x, 0.45, z);
-    heliAirframe.add(wheel);
+    fallbackShell.add(wheel);
   }
 
-  // Dynamic Part 0: Main 5-blade rotor assembly
+  // Dynamic Part 0: Main 5-blade rotor assembly (fallback until real AW101 GLB mounts)
   const rotorGroup = new THREE.Group();
   rotorGroup.position.set(0, 3.65, 0.6);
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.9, 12), mats.darkSteel);
@@ -352,7 +428,8 @@ export function buildEvacHelicopter(mats: MaterialLibrary): EscapeVehicleVisual 
     blade.rotation.y = angle;
     rotorGroup.add(blade);
   }
-  heliAirframe.add(rotorGroup);
+  fallbackShell.add(rotorGroup);
+  heliAirframe.add(fallbackShell);
 
   // Dynamic Part 1: Avionics radar dome & floodlights
   const beaconMat = new THREE.MeshStandardMaterial({
@@ -392,6 +469,7 @@ export function buildEvacHelicopter(mats: MaterialLibrary): EscapeVehicleVisual 
 
   return {
     group,
+    fallbackShell,
     partMeshes: [rotorGroup, avionicsGroup, fuelGroup],
     beaconMat,
     rotor: rotorGroup,
@@ -437,8 +515,10 @@ export function buildUndergroundRailway(mats: MaterialLibrary): EscapeVehicleVis
     group.add(tie);
   }
 
-  // Armored Motorized Draisine Railcar sitting on tracks (grouped for Tunnel D-4 ending cutscene acceleration)
+  // Armored Motorized Locomotive / Draisine sitting on tracks (grouped for Tunnel D-4 ending cutscene acceleration)
   const railcarGroup = new THREE.Group();
+  const fallbackShell = new THREE.Group();
+  fallbackShell.name = 'fallback_railway_shell';
   const railcarBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.4, 4.2), mats.darkSteel);
   railcarBase.position.set(0, 0.65, 2.2);
   railcarBase.castShadow = true;
@@ -447,7 +527,8 @@ export function buildUndergroundRailway(mats: MaterialLibrary): EscapeVehicleVis
   railcarCab.castShadow = true;
   const railGlass = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.65, 0.12), mats.glassCanopy);
   railGlass.position.set(0, 1.95, 3.52);
-  railcarGroup.add(railcarBase, railcarCab, railGlass);
+  fallbackShell.add(railcarBase, railcarCab, railGlass);
+  railcarGroup.add(fallbackShell);
 
   // Dynamic Part 0: Override terminal beacon
   const beaconMat = new THREE.MeshStandardMaterial({
@@ -493,12 +574,134 @@ export function buildUndergroundRailway(mats: MaterialLibrary): EscapeVehicleVis
 
   return {
     group,
+    fallbackShell,
     partMeshes: [overrideGroup, coilGroup, chargeGroup],
     beaconMat,
     railcarGroup,
     blastDoor,
     hitProxy,
   };
+}
+
+/**
+ * Asynchronously loads and mounts the real 3D GLB extraction vehicle model (Truck, Helicopter,
+ * or Diesel Train Locomotive) from VEHICLE_MODEL_MANIFEST onto the EscapeVehicleVisual,
+ * auto-normalizing orientation, real-world scale, ground seating, Chernobyl material grading,
+ * and live spinning helicopter main/tail rotor references.
+ */
+export async function hydrateEscapeVehicleWithRealModel(
+  mode: EscapeMode,
+  visual: EscapeVehicleVisual,
+  isSoftwareGl: boolean,
+): Promise<boolean> {
+  const spec = VEHICLE_MODEL_MANIFEST[mode];
+  const gltf = await loadVehicleGltfCached(spec.url);
+  if (!gltf) return false;
+
+  const cloned = gltf.scene.clone(true);
+  const tint = new THREE.Color(spec.tintHex);
+
+  let foundMainRotor: THREE.Object3D | undefined;
+  let foundTailRotor: THREE.Object3D | undefined;
+
+  cloned.traverse((obj) => {
+    if (mode === 'helicopter') {
+      if (!foundMainRotor && /propell|main.*rotor/i.test(obj.name)) {
+        foundMainRotor = obj;
+      } else if (!foundTailRotor && /backrotor|tail.*rotor/i.test(obj.name)) {
+        foundTailRotor = obj;
+      }
+    }
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = !isSoftwareGl;
+    mesh.receiveShadow = true;
+
+    const processMat = (m: THREE.Material): THREE.Material => {
+      const mat = m.clone() as THREE.MeshStandardMaterial;
+      if ('color' in mat && mat.color) {
+        mat.color.multiply(tint);
+      }
+      if ('roughness' in mat) {
+        mat.roughness = Math.max(spec.roughnessFloor, mat.roughness ?? 0.62);
+      }
+      if ('metalness' in mat) {
+        mat.metalness = Math.min(0.65, mat.metalness ?? 0.25);
+      }
+      if (isSoftwareGl) {
+        if ('normalMap' in mat) mat.normalMap = null;
+        if ('roughnessMap' in mat) mat.roughnessMap = null;
+        if ('metalnessMap' in mat) mat.metalnessMap = null;
+        if ('aoMap' in mat) mat.aoMap = null;
+      }
+      mat.needsUpdate = true;
+      return mat;
+    };
+
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(processMat);
+    } else if (mesh.material) {
+      mesh.material = processMat(mesh.material);
+    }
+  });
+
+  // Auto-orient long axis along Z and seat flush on baseY
+  const orientWrap = new THREE.Group();
+  orientWrap.add(cloned);
+  orientWrap.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(orientWrap);
+  const rawSize = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+
+  // If the model was authored X-forward (longer along X than Z), rotate 90° around Y so length aligns with Z
+  if (rawSize.x > rawSize.z * 1.15) {
+    cloned.rotation.y += Math.PI / 2;
+  }
+  if (spec.yawOffset) {
+    cloned.rotation.y += spec.yawOffset;
+  }
+
+  orientWrap.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(orientWrap);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const longestHorizontal = Math.max(0.5, size.z, size.x);
+  const scale = spec.targetLength / longestHorizontal;
+
+  const realModelRoot = new THREE.Group();
+  realModelRoot.name = `real_vehicle_${mode}`;
+  orientWrap.scale.setScalar(scale);
+  orientWrap.position.set(
+    -center.x * scale,
+    spec.baseY - box.min.y * scale,
+    spec.zOffset - center.z * scale,
+  );
+  realModelRoot.add(orientWrap);
+
+  // Mount inside the animated parent group (heliAirframe for liftoff, railcarGroup for Tunnel D-4 departure)
+  const mountParent =
+    mode === 'helicopter' && visual.heliAirframe
+      ? visual.heliAirframe
+      : mode === 'railway' && visual.railcarGroup
+        ? visual.railcarGroup
+        : visual.group;
+
+  mountParent.add(realModelRoot);
+  if (visual.fallbackShell) {
+    visual.fallbackShell.visible = false;
+  }
+  if (foundMainRotor) {
+    visual.rotor = foundMainRotor;
+  }
+  if (foundTailRotor) {
+    visual.tailRotor = foundTailRotor;
+  }
+  visual.realModelRoot = realModelRoot;
+  visual.modelLoaded = true;
+  return true;
 }
 
 /**

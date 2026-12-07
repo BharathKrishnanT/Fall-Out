@@ -176,6 +176,8 @@ export interface GameHudSnapshot {
   lastEventBanner: string | null;
   endingKind: EndingKind | null;
   endingCutsceneProgress: number;
+  nearCraftingWorkshop: boolean;
+  workshopDistanceMeters: number;
 }
 
 export interface RemotePlayerState {

@@ -7,6 +7,7 @@ export interface ChainedBoxVisual {
   group: THREE.Group;
   lidPivot: THREE.Group;
   lockGroup: THREE.Group;
+  lootInteriorGroup: THREE.Group;
   indicatorMat: THREE.MeshStandardMaterial;
   hitProxy: THREE.Mesh;
 }
@@ -66,20 +67,41 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   frontStripe.position.set(0, 0.22, 0.42);
   group.add(frontStripe);
 
-  // Interior salvage bundles sitting inside the chest
-  const packMat = new THREE.MeshStandardMaterial({ color: 0xb87333, roughness: 0.4, metalness: 0.72 });
-  const cellMat = new THREE.MeshStandardMaterial({
-    color: 0x38b6d4,
-    emissive: 0x155d70,
-    emissiveIntensity: 0.65,
-    roughness: 0.3,
-    metalness: 0.5,
+  // Interior spares & survival items visibly packed inside the chained supply box
+  const lootInteriorGroup = new THREE.Group();
+  const copperMat = new THREE.MeshStandardMaterial({ color: 0xc2713a, roughness: 0.34, metalness: 0.8 });
+  const fuelMat = new THREE.MeshStandardMaterial({ color: 0x3b6640, roughness: 0.45, metalness: 0.48 });
+  const pcbMat = new THREE.MeshStandardMaterial({
+    color: 0x266b41,
+    emissive: 0x0f3b21,
+    emissiveIntensity: 0.45,
+    roughness: 0.38,
+    metalness: 0.35,
   });
-  const innerPack1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.46), packMat);
-  innerPack1.position.set(-0.24, 0.24, 0);
-  const innerPack2 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.38), cellMat);
-  innerPack2.position.set(0.24, 0.26, 0.02);
-  group.add(innerPack1, innerPack2);
+  const bearingMat = new THREE.MeshStandardMaterial({ color: 0xaab4bc, roughness: 0.24, metalness: 0.9 });
+  const medCaseMat = new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.45, metalness: 0.15 });
+
+  // Copper wire spool
+  const wireSpool = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.22, 12), copperMat);
+  wireSpool.position.set(-0.34, 0.24, -0.1);
+  // Pressurized fuel canister
+  const fuelCan = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.3, 0.18), fuelMat);
+  fuelCan.position.set(-0.04, 0.28, 0.08);
+  // Spare turbine bearing ring
+  const bearing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.036, 8, 14), bearingMat);
+  bearing.rotation.x = Math.PI / 2;
+  bearing.position.set(0.26, 0.2, -0.14);
+  // Control PCB card
+  const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.2), pcbMat);
+  pcb.position.set(0.28, 0.24, 0.12);
+  // Field medical pouch tucked in corner
+  const medPouch = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.18), medCaseMat);
+  medPouch.position.set(-0.32, 0.2, 0.17);
+  const medCross = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.03), mats.chimneyRed);
+  medCross.position.set(-0.32, 0.28, 0.17);
+
+  lootInteriorGroup.add(wireSpool, fuelCan, bearing, pcb, medPouch, medCross);
+  group.add(lootInteriorGroup);
 
   // Hinged Lid Pivot (rotates back smoothly when unlocked)
   const lidPivot = new THREE.Group();
@@ -126,13 +148,14 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   hitProxy.userData = { interactId: id, kind: 'locked_box' };
   group.add(hitProxy);
 
-  return { group, lidPivot, lockGroup, indicatorMat, hitProxy };
+  return { group, lidPivot, lockGroup, lootInteriorGroup, indicatorMat, hitProxy };
 }
 
 export interface ArmoredSafeVisual {
   group: THREE.Group;
   doorPivot: THREE.Group;
   wheelMesh: THREE.Group;
+  lootInteriorGroup: THREE.Group;
   indicatorMat: THREE.MeshStandardMaterial;
   hitProxy: THREE.Mesh;
 }
@@ -181,7 +204,8 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   shelf.position.set(0, 0.82, -0.06);
   group.add(bottom, top, back, left, right, shelf);
 
-  // Rare high-value items sitting on the inner shelves
+  // Rare high-value vehicle spares & survival items visibly racked on upper & lower vault shelves
+  const lootInteriorGroup = new THREE.Group();
   const glowCoreMat = new THREE.MeshStandardMaterial({
     color: 0x3ec2e0,
     emissive: 0x1c94b0,
@@ -189,14 +213,47 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
     roughness: 0.28,
     metalness: 0.6,
   });
-  const medWhite = new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.5, metalness: 0.15 });
-  const upperItem = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.34), glowCoreMat);
-  upperItem.position.set(-0.1, 0.97, -0.05);
-  const lowerItem = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.36), medWhite);
-  lowerItem.position.set(0.12, 0.36, -0.05);
-  const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.38), mats.chimneyRed);
-  lowerBand.position.set(0.12, 0.36, -0.05);
-  group.add(upperItem, lowerItem, lowerBand);
+  const pcbMat = new THREE.MeshStandardMaterial({
+    color: 0x267346,
+    emissive: 0x104024,
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+    metalness: 0.4,
+  });
+  const iodineMat = new THREE.MeshStandardMaterial({
+    color: 0x52d68a,
+    emissive: 0x1e9453,
+    emissiveIntensity: 1.1,
+    roughness: 0.25,
+  });
+  const medWhite = new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.48, metalness: 0.15 });
+
+  // Upper shelf: Industrial battery pack, chrome turbine bearing, and stacked PCBs
+  const batteryPack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.3), glowCoreMat);
+  batteryPack.position.set(-0.2, 0.98, -0.05);
+  const safeBearing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.036, 8, 16), chromeMat);
+  safeBearing.rotation.x = Math.PI / 2;
+  safeBearing.position.set(0.22, 0.9, -0.08);
+  const safePcb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.05, 0.22), pcbMat);
+  safePcb.position.set(0.2, 0.98, 0.14);
+
+  // Lower shelf: Lead plates, First-Aid trauma kit, and Potassium Iodide anti-rad vials
+  const leadStack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.34), mats.darkSteel);
+  leadStack.position.set(-0.24, 0.31, -0.04);
+  const medBox = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.32), medWhite);
+  medBox.position.set(0.16, 0.35, -0.06);
+  const medCrossA = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.045), mats.chimneyRed);
+  medCrossA.position.set(0.16, 0.46, -0.06);
+  const medCrossB = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.025, 0.14), mats.chimneyRed);
+  medCrossB.position.set(0.16, 0.46, -0.06);
+  for (const vx of [-0.08, 0.02]) {
+    const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 8), iodineMat);
+    vial.position.set(vx, 0.33, 0.22);
+    lootInteriorGroup.add(vial);
+  }
+
+  lootInteriorGroup.add(batteryPack, safeBearing, safePcb, leadStack, medBox, medCrossA, medCrossB);
+  group.add(lootInteriorGroup);
 
   // Hinged Armored Vault Door Pivot on front-left edge
   const doorPivot = new THREE.Group();
@@ -266,7 +323,79 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   hitProxy.userData = { interactId: id, kind: 'locked_safe' };
   group.add(hitProxy);
 
-  return { group, doorPivot, wheelMesh, indicatorMat, hitProxy };
+  return { group, doorPivot, wheelMesh, lootInteriorGroup, indicatorMat, hitProxy };
+}
+
+export interface CraftingWorkbenchVisual {
+  group: THREE.Group;
+  hitProxy: THREE.Mesh;
+  beaconMat: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Interactive Master Crafting Workbench mounted inside the Sector 4 Crafting Workshop building.
+ * Features blueprint schematics, oscilloscope monitor, glowing amber task lamp, tool rack, and hitProxy.
+ */
+export function buildCraftingWorkbench(mats: MaterialLibrary): CraftingWorkbenchVisual {
+  const group = new THREE.Group();
+
+  const blueprintMat = new THREE.MeshStandardMaterial({
+    color: 0x1c4a78,
+    emissive: 0x0f2f52,
+    emissiveIntensity: 0.65,
+    roughness: 0.55,
+  });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x52e09b,
+    emissive: 0x1fa866,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xf0a830,
+    emissive: 0xd47d14,
+    emissiveIntensity: 2.1,
+    roughness: 0.25,
+  });
+
+  // Heavy steel welding & assembly mat resting on the workshop table
+  const matPlate = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.04, 0.72), mats.darkSteel);
+  matPlate.position.set(0, 0.02, 0);
+  const blueprint = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.015, 0.48), blueprintMat);
+  blueprint.position.set(0.05, 0.048, 0.04);
+  blueprint.rotation.y = -0.06;
+
+  // Rear pegboard & tool gantry rising above the workbench
+  const pegboard = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.92, 0.06), mats.rustMetal);
+  pegboard.position.set(0, 0.48, -0.34);
+  const lampHood = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.16), mats.darkSteel);
+  lampHood.position.set(0, 0.94, -0.22);
+  const lampStrip = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.04, 0.08), beaconMat);
+  lampStrip.position.set(0, 0.89, -0.22);
+
+  // Soviet diagnostic oscilloscope monitor on right side of bench
+  const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.3), mats.darkSteel);
+  monitor.position.set(0.68, 0.2, -0.08);
+  monitor.rotation.y = -0.22;
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.02), screenMat);
+  screen.position.set(0.66, 0.22, 0.075);
+  screen.rotation.y = -0.22;
+
+  // Front illuminated amber interaction status rail
+  const frontRail = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.045, 0.04), beaconMat);
+  frontRail.position.set(0, 0.04, 0.37);
+
+  group.add(matPlate, blueprint, pegboard, lampHood, lampStrip, monitor, screen, frontRail);
+
+  const hitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(2.35, 1.5, 1.35),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  hitProxy.position.set(0, 0.45, 0.08);
+  hitProxy.userData = { interactId: 'crafting_workshop_bench', kind: 'crafting_workshop' };
+  group.add(hitProxy);
+
+  return { group, hitProxy, beaconMat };
 }
 
 export interface ToolPickupVisual {

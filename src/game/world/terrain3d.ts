@@ -95,7 +95,7 @@ export class Terrain3DStorage {
   public readonly controlData: Uint8Array;
   public readonly pads: PadStamp[];
 
-  constructor(config: Terrain3DConfig = { worldSize: 440, gridResolution: 225 }) {
+  constructor(config: Terrain3DConfig = { worldSize: 620, gridResolution: 257 }) {
     this.worldSize = config.worldSize;
     this.halfSize = config.worldSize * 0.5;
     this.gridResolution = config.gridResolution;
@@ -103,16 +103,22 @@ export class Terrain3DStorage {
     this.heights = new Float32Array(this.gridResolution * this.gridResolution);
     this.controlData = new Uint8Array(this.gridResolution * this.gridResolution * 4);
 
-    // Graded pads & sculpted Chernobyl Sector 4 earthworks across the expanded 200m x 192m gameplay zone
+    // Graded pads & sculpted Chernobyl Sector 4 earthworks across the expanded 296m x 282m gameplay zone
     this.pads = [
       // Central approach road + Sector 4 courtyard (level asphalt)
       { x: 0, z: 12, rx: 12, rz: 24, elevation: 0.0, blendWidth: 8, material: 'asphalt' },
+      // Sector 4 Crafting Workshop tarmac pad beside spawn courtyard (-11.5, 18.2)
+      { x: -11.5, z: 18.2, rx: 7.5, rz: 7.5, elevation: 0.0, blendWidth: 5, material: 'concrete' },
       // Southern Evacuation Highway extension
-      { x: 0, z: 62, rx: 14, rz: 26, elevation: 0.05, blendWidth: 9, material: 'asphalt' },
-      // East-West cross avenue connecting inner & outer extraction zones
-      { x: 0, z: 2, rx: 84, rz: 9, elevation: 0.0, blendWidth: 8, material: 'asphalt' },
+      { x: 0, z: 72, rx: 14, rz: 44, elevation: 0.05, blendWidth: 9, material: 'asphalt' },
+      // East-West cross avenue connecting inner, outer & far-outer extraction zones
+      { x: 0, z: 2, rx: 126, rz: 9, elevation: 0.0, blendWidth: 8, material: 'asphalt' },
       // Outer Southern perimeter access lane
-      { x: 0, z: 44, rx: 78, rz: 7, elevation: 0.1, blendWidth: 7, material: 'asphalt' },
+      { x: 0, z: 44, rx: 92, rz: 7, elevation: 0.1, blendWidth: 7, material: 'asphalt' },
+      // Far-outer Southern & Northern Perimeter Ring Roads
+      { x: 0, z: 86, rx: 122, rz: 7.5, elevation: 0.18, blendWidth: 8, material: 'asphalt' },
+      { x: -116, z: 6, rx: 7.5, rz: 84, elevation: 0.25, blendWidth: 8, material: 'asphalt' },
+      { x: 116, z: 6, rx: 7.5, rz: 84, elevation: 0.25, blendWidth: 8, material: 'asphalt' },
       // Reactor No. 4 elevated northern sarcophagus terrace (+1.45m plinth rise)
       { x: 0, z: -60, rx: 32, rz: 14, elevation: 1.45, blendWidth: 9, material: 'concrete' },
       // West Motor Pool & Shielded Truck tarmac apron (-34, -6)
@@ -129,18 +135,19 @@ export class Terrain3DStorage {
       { x: 0, z: -42, rx: 8.5, rz: 8.5, elevation: -0.95, blendWidth: 6.5, material: 'rubble' },
       // North Breaker #3 pad (0, -24)
       { x: 0, z: -24, rx: 9, rz: 7, elevation: 0.0, blendWidth: 6, material: 'concrete' },
-      // EXPANDED OUTER DISTRICTS (4 new enterable Sector 4 compounds)
-      // NW Fuel Depot Bunker (-72, -44)
+      // MID-RING OUTER DISTRICTS (4 enterable Sector 4 compounds)
       { x: -72, z: -44, rx: 15, rz: 14, elevation: 0.4, blendWidth: 9, material: 'concrete' },
-      // NE Cooling Control House (72, -44)
       { x: 72, z: -44, rx: 15, rz: 14, elevation: 0.5, blendWidth: 9, material: 'concrete' },
-      // West Quarantine Garage (-74, 42)
       { x: -74, z: 42, rx: 15, rz: 14, elevation: 0.2, blendWidth: 9, material: 'concrete' },
-      // East Relay Annex (74, 42)
       { x: 74, z: 42, rx: 15, rz: 14, elevation: 0.25, blendWidth: 9, material: 'concrete' },
-      // Outer North-South flank roads connecting outer bunkers
-      { x: -72, z: 0, rx: 7, rz: 44, elevation: 0.2, blendWidth: 7, material: 'asphalt' },
-      { x: 72, z: 0, rx: 7, rz: 44, elevation: 0.25, blendWidth: 7, material: 'asphalt' },
+      // Mid-ring North-South flank roads connecting bunkers
+      { x: -72, z: 0, rx: 7, rz: 48, elevation: 0.2, blendWidth: 7, material: 'asphalt' },
+      { x: 72, z: 0, rx: 7, rz: 48, elevation: 0.25, blendWidth: 7, material: 'asphalt' },
+      // FAR-OUTER EXPANDED DISTRICTS (4 new industrial complexes in the 620m Exclusion Zone)
+      { x: -118, z: -74, rx: 16, rz: 15, elevation: 0.6, blendWidth: 10, material: 'concrete' },
+      { x: 118, z: -74, rx: 16, rz: 15, elevation: 0.65, blendWidth: 10, material: 'concrete' },
+      { x: -116, z: 86, rx: 16, rz: 15, elevation: 0.25, blendWidth: 10, material: 'concrete' },
+      { x: 116, z: 86, rx: 16, rz: 15, elevation: 0.3, blendWidth: 10, material: 'concrete' },
     ];
 
     this.bakeMaps();
@@ -153,9 +160,9 @@ export class Terrain3DStorage {
     soil: number;
     rubble: number;
   } {
-    // 1. Natural Exclusion Zone base rolling relief + Pripyat river basin hills outside expanded 200m yard
-    const distFromYard = Math.max(Math.abs(x) - 102, Math.abs(z) - 98, 0);
-    const valleyWallFactor = smoothstep(0, 74, distFromYard);
+    // 1. Natural Exclusion Zone base rolling relief + Pripyat river basin hills outside expanded 300m yard
+    const distFromYard = Math.max(Math.abs(x) - 152, Math.abs(z) - 146, 0);
+    const valleyWallFactor = smoothstep(0, 96, distFromYard);
 
     const macroNoise = fbm2D(x * 0.015 + 11.3, z * 0.015 - 7.1, 4);
     const detailNoise = fbm2D(x * 0.055 - 3.7, z * 0.055 + 19.2, 3);
@@ -163,7 +170,7 @@ export class Terrain3DStorage {
 
     // Subtle micro-undulation inside facility yard, rising into dramatic earthen berms & Red Forest ridges outside
     let h = (macroNoise - 0.5) * 1.1 + (detailNoise - 0.5) * 0.35;
-    h += valleyWallFactor * (4.8 + ridgeNoise * 13.0 + macroNoise * 5.2);
+    h += valleyWallFactor * (5.2 + ridgeNoise * 14.5 + macroNoise * 5.8);
 
     // Sculpted flanking earthwork berms bordering the Underground Railway trench (-16..-9 and +9..+16 at z=-44)
     const westBerm = Math.hypot(x + 15, z + 45);
@@ -172,8 +179,8 @@ export class Terrain3DStorage {
     h += (1 - smoothstep(3, 14, eastBerm)) * 2.4;
 
     // Shallow Pripyat cooling drainage channel on far eastern embankment
-    const canalDist = Math.abs(x - 118) + Math.abs(z + 10) * 0.14;
-    h -= (1 - smoothstep(0, 16, canalDist)) * 2.6;
+    const canalDist = Math.abs(x - 166) + Math.abs(z + 10) * 0.14;
+    h -= (1 - smoothstep(0, 18, canalDist)) * 2.8;
 
     // 2. Material control weights (Terrain3D splat channels)
     let asphalt = 0;
@@ -197,8 +204,8 @@ export class Terrain3DStorage {
       }
     }
 
-    // Main north-south paved approach avenue & vehicle lanes extending south into quarantine gate
-    const mainRoadSd = sdRoundedBox(x, z, 0, 20, 6.2, 66);
+    // Main north-south paved approach avenue & vehicle lanes extending south into quarantine highway
+    const mainRoadSd = sdRoundedBox(x, z, 0, 32, 6.2, 92);
     if (mainRoadSd < 4.5) {
       const rw = 1 - smoothstep(-0.5, 4.5, mainRoadSd);
       asphalt = Math.max(asphalt, rw);
@@ -382,25 +389,36 @@ function buildClipmapTerrainGeometry(storage: Terrain3DStorage): THREE.BufferGeo
     indices.push(i10, i01, i11);
   };
 
-  // Level 0: High-res inner playable facility clipmap (-104..104m, step 2m)
-  const l0Half = 104;
-  const l0Step = 2;
+  // Level 0: High-res inner playable facility clipmap (-152..152m, step 4m) — crisp courtyard & expanded outer yard
+  const l0Half = 152;
+  const l0Step = 4;
   for (let z = -l0Half; z < l0Half; z += l0Step) {
     for (let x = -l0Half; x < l0Half; x += l0Step) {
-      addQuad(x, z, x + l0Step, z + l0Step);
+      // Subdivide inner core (-64..64m) to 2m for extra-crisp road/helipad/railway bevels
+      const cx = x + l0Step * 0.5;
+      const cz = z + l0Step * 0.5;
+      if (Math.abs(cx) < 64 && Math.abs(cz) < 64) {
+        const xm = x + 2;
+        const zm = z + 2;
+        addQuad(x, z, xm, zm);
+        addQuad(xm, z, x + l0Step, zm);
+        addQuad(x, zm, xm, z + l0Step);
+        addQuad(xm, zm, x + l0Step, z + l0Step);
+      } else {
+        addQuad(x, z, x + l0Step, z + l0Step);
+      }
     }
   }
 
-  // Level 1: Mid clipmap ring (-152..152m outside -104..104m, step 4m) with T-junction seam stitching on inner edge
-  const l1Half = 152;
-  const l1Step = 4;
+  // Level 1: Mid clipmap ring (-224..224m outside -152..152m, step 8m) with T-junction seam stitching on inner edge
+  const l1Half = 224;
+  const l1Step = 8;
   for (let z = -l1Half; z < l1Half; z += l1Step) {
     for (let x = -l1Half; x < l1Half; x += l1Step) {
       const cx = x + l1Step * 0.5;
       const cz = z + l1Step * 0.5;
       if (Math.abs(cx) < l0Half && Math.abs(cz) < l0Half) continue;
 
-      // Subdivide transition quads adjacent to L0 boundary for watertight crack-free stitching
       const touchesInner =
         Math.abs(cx) < l0Half + l1Step && Math.abs(cz) < l0Half + l1Step;
       if (touchesInner) {
@@ -416,9 +434,9 @@ function buildClipmapTerrainGeometry(storage: Terrain3DStorage): THREE.BufferGeo
     }
   }
 
-  // Level 2: Far valley horizon clipmap ring (-216..216m outside -152..152m, step 8m)
-  const l2Half = 216;
-  const l2Step = 8;
+  // Level 2: Far valley horizon clipmap ring (-304..304m outside -224..224m, step 16m)
+  const l2Half = 304;
+  const l2Step = 16;
   for (let z = -l2Half; z < l2Half; z += l2Step) {
     for (let x = -l2Half; x < l2Half; x += l2Step) {
       const cx = x + l2Step * 0.5;
@@ -466,7 +484,7 @@ export function createTerrain3DSystem(
   concreteMap: THREE.Texture,
   bumpMap: THREE.Texture,
 ): Terrain3DInstance {
-  const storage = new Terrain3DStorage({ worldSize: 440, gridResolution: 225 });
+  const storage = new Terrain3DStorage({ worldSize: 620, gridResolution: 257 });
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const soilMap = createIrradiatedSoilTexture(maxAniso);
 

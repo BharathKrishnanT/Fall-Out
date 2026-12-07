@@ -9,6 +9,35 @@ export type CreatureArchetype = 'crawler' | 'spike_wraith' | 'jaw_fiend' | 'flay
 
 export type CreatureAnimSlot = 'idle' | 'walk' | 'run' | 'search' | 'windup' | 'lunge';
 
+export type CreatureMotionAssetId =
+  | 'idle'
+  | 'walk'
+  | 'stalk'
+  | 'chase'
+  | 'sprint'
+  | 'attack_claw'
+  | 'attack_slam'
+  | 'roar'
+  | 'search_listen'
+  | 'search_prowl';
+
+/**
+ * Verified local manifest of 10 CC0 skeletal motion GLB files in /public/assets/models/animations/
+ * providing dedicated walking, chasing/sprinting, attacking (claw/slam/roar), and searching (listen/prowl) clips.
+ */
+export const CREATURE_ANIMATION_MANIFEST: Record<CreatureMotionAssetId, string> = {
+  idle: '/assets/models/animations/creature_idle.glb',
+  walk: '/assets/models/animations/creature_walk.glb',
+  stalk: '/assets/models/animations/creature_stalk.glb',
+  chase: '/assets/models/animations/creature_chase.glb',
+  sprint: '/assets/models/animations/creature_sprint.glb',
+  attack_claw: '/assets/models/animations/creature_attack_claw.glb',
+  attack_slam: '/assets/models/animations/creature_attack_slam.glb',
+  roar: '/assets/models/animations/creature_roar.glb',
+  search_listen: '/assets/models/animations/creature_search_listen.glb',
+  search_prowl: '/assets/models/animations/creature_search_prowl.glb',
+};
+
 export interface CreatureModelSpec {
   url: string;
   targetHeight: number;
@@ -18,11 +47,13 @@ export interface CreatureModelSpec {
   addRebarCrown?: boolean;
   yawOffset?: number;
   clips: Record<CreatureAnimSlot, string>;
+  /** Optional external motion GLBs retargeted onto the creature's skeleton per behavior state. */
+  externalMotionClips?: Partial<Record<CreatureAnimSlot, CreatureMotionAssetId>>;
 }
 
 /**
  * Verified local manifest of 4 gritty realistic skeletally rigged 3D horror creature GLB models
- * in /public/assets/models/creatures/.
+ * in /public/assets/models/creatures/, augmented with retargeted external motion GLB clips.
  */
 export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpec> = {
   crawler: {
@@ -55,6 +86,11 @@ export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpe
       windup: 'Zombie_EnemySpotted',
       lunge: 'Zombie_Skill',
     },
+    externalMotionClips: {
+      run: 'chase',
+      search: 'search_prowl',
+      lunge: 'attack_claw',
+    },
   },
   jaw_fiend: {
     url: '/assets/models/creatures/jaw_mutant.glb',
@@ -69,6 +105,14 @@ export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpe
       search: 'Armature|Armature|mixamo.com|Layer0',
       windup: 'Armature|Armature|mixamo.com|Layer0',
       lunge: 'Armature|Armature|mixamo.com|Layer0',
+    },
+    externalMotionClips: {
+      idle: 'idle',
+      walk: 'stalk',
+      run: 'sprint',
+      search: 'search_listen',
+      windup: 'roar',
+      lunge: 'attack_claw',
     },
   },
   flayed_goliath: {
@@ -85,8 +129,142 @@ export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpe
       windup: 'Take 001',
       lunge: 'Take 001',
     },
+    externalMotionClips: {
+      idle: 'idle',
+      walk: 'walk',
+      run: 'chase',
+      search: 'search_listen',
+      windup: 'roar',
+      lunge: 'attack_slam',
+    },
   },
 };
+
+/**
+ * Pure bone-name mapper from CC0 Mesh2Motion humanoid animation clips (pelvis, spine_01..03,
+ * upperarm_l/r, thigh_l/r, etc.) onto Mixamo or custom Chernobyl creature skeletal rigs.
+ */
+const SOURCE_BONE_PATTERNS: Record<string, RegExp[]> = {
+  pelvis: [/mixamorig:?hips/i, /^master_fantasmico/i, /^hips/i, /^pelvis/i],
+  spine_01: [/mixamorig:?spine(?![\d])/i, /^spine1_/i, /^spine_01/i],
+  spine_02: [/mixamorig:?spine1/i, /^spine2_/i, /^spine_02/i],
+  spine_03: [/mixamorig:?spine2/i, /^spine3_/i, /^spine_03/i],
+  neck_01: [/mixamorig:?neck/i, /^neck/i],
+  head: [/mixamorig:?head(?!top)/i, /^head/i],
+  clavicle_l: [/mixamorig:?leftshoulder/i, /^l_shoulder/i],
+  upperarm_l: [/mixamorig:?leftarm/i, /^l_arm/i],
+  lowerarm_l: [/mixamorig:?leftforearm/i, /^l_forearm/i],
+  hand_l: [/mixamorig:?lefthand(?!(thumb|index|middle|ring|pinky))/i, /^l_hand/i],
+  clavicle_r: [/mixamorig:?rightshoulder/i, /^r_shoulder/i],
+  upperarm_r: [/mixamorig:?rightarm/i, /^r_arm/i],
+  lowerarm_r: [/mixamorig:?rightforearm/i, /^r_forearm/i],
+  hand_r: [/mixamorig:?righthand(?!(thumb|index|middle|ring|pinky))/i, /^r_hand/i],
+  thigh_l: [/mixamorig:?leftupleg/i, /^l_thigh/i, /^l_upleg/i],
+  calf_l: [/mixamorig:?leftleg/i, /^l_calf/i, /^l_shin/i],
+  foot_l: [/mixamorig:?leftfoot/i, /^l_foot/i],
+  thigh_r: [/mixamorig:?rightupleg/i, /^r_thigh/i, /^r_upleg/i],
+  calf_r: [/mixamorig:?rightleg/i, /^r_calf/i, /^r_shin/i],
+  foot_r: [/mixamorig:?rightfoot/i, /^r_foot/i],
+};
+
+export function mapMotionBoneToCreatureBone(
+  sourceBoneName: string,
+  targetBoneNames: string[],
+): string | null {
+  const key = sourceBoneName.toLowerCase();
+  const patterns = SOURCE_BONE_PATTERNS[key];
+  if (!patterns) return null;
+  for (const rx of patterns) {
+    const match = targetBoneNames.find((name) => rx.test(name));
+    if (match) return match;
+  }
+  return null;
+}
+
+/**
+ * Pure helper: converts a creature's AI behavior state + search phase + speed into the
+ * exact skeletal animation slot (idle, walk, run/chase, search, windup/roar, lunge/attack).
+ */
+export function selectCreatureAnimSlot(
+  state: 'patrol' | 'investigate' | 'windup' | 'lunge' | 'retreat',
+  searchPhase: 'none' | 'moving_to_last_seen' | 'scanning_last_seen' | 'leaving',
+  speed: number,
+): CreatureAnimSlot {
+  if (state === 'lunge') return 'lunge';
+  if (state === 'windup') return 'windup';
+  if (searchPhase === 'scanning_last_seen') return 'search';
+  if (state === 'investigate' || speed > 4.2) return 'run';
+  if (speed > 0.35) return 'walk';
+  return 'idle';
+}
+
+/**
+ * Rest-pose relative quaternion retargeting:
+ * For each matched bone's quaternion track, extracts frame-0 delta rotation (qSrc0^-1 * qSrcT)
+ * and composes it with the target bone's bind/rest quaternion so the creature animates naturally
+ * without rest-pose twisting, root floating, or mesh distortion.
+ */
+export function retargetMotionClipToRig(
+  sourceClip: THREE.AnimationClip,
+  targetRoot: THREE.Object3D,
+  clipName: string,
+  motionStrength = 0.85,
+): THREE.AnimationClip | null {
+  const boneMap = new Map<string, THREE.Object3D>();
+  targetRoot.traverse((obj) => {
+    if (obj.name) {
+      boneMap.set(obj.name, obj);
+    }
+  });
+  const targetBoneNames = Array.from(boneMap.keys());
+  const tracks: THREE.KeyframeTrack[] = [];
+
+  const qSrc0Inv = new THREE.Quaternion();
+  const qSrcT = new THREE.Quaternion();
+  const qDelta = new THREE.Quaternion();
+  const qIdentity = new THREE.Quaternion();
+  const qOut = new THREE.Quaternion();
+
+  for (const track of sourceClip.tracks) {
+    if (!(track instanceof THREE.QuaternionKeyframeTrack)) continue;
+    const dotIdx = track.name.lastIndexOf('.');
+    if (dotIdx <= 0) continue;
+    const rawBone = track.name.slice(0, dotIdx);
+    const prop = track.name.slice(dotIdx + 1);
+    if (prop !== 'quaternion') continue;
+
+    const targetName = mapMotionBoneToCreatureBone(rawBone, targetBoneNames);
+    if (!targetName) continue;
+    const targetBone = boneMap.get(targetName);
+    if (!targetBone) continue;
+
+    const vals = track.values;
+    if (vals.length < 4) continue;
+    qSrc0Inv.set(vals[0], vals[1], vals[2], vals[3]).normalize().invert();
+    const restQuat = targetBone.quaternion.clone().normalize();
+    const isRootBone = rawBone.toLowerCase() === 'pelvis';
+    const boneWeight = isRootBone ? Math.min(0.45, motionStrength * 0.55) : motionStrength;
+
+    const outValues = new Float32Array(vals.length);
+    for (let i = 0; i < vals.length; i += 4) {
+      qSrcT.set(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]).normalize();
+      qDelta.copy(qSrc0Inv).multiply(qSrcT).normalize();
+      if (boneWeight < 0.999) {
+        qDelta.slerp(qIdentity, 1 - boneWeight).normalize();
+      }
+      qOut.copy(restQuat).multiply(qDelta).normalize();
+      outValues[i] = qOut.x;
+      outValues[i + 1] = qOut.y;
+      outValues[i + 2] = qOut.z;
+      outValues[i + 3] = qOut.w;
+    }
+
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${targetName}.quaternion`, track.times.slice(), outValues));
+  }
+
+  if (tracks.length < 3) return null;
+  return new THREE.AnimationClip(clipName, sourceClip.duration, tracks);
+}
 
 const creatureGltfLoader = new GLTFLoader();
 creatureGltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -193,6 +371,9 @@ export interface CreatureVisual {
   actions?: Partial<Record<CreatureAnimSlot, THREE.AnimationAction>>;
   activeActionSlot?: CreatureAnimSlot;
   modelLoaded?: boolean;
+  retargetedMotionCount?: number;
+  rigHeadBone?: THREE.Object3D | null;
+  rigJawBone?: THREE.Object3D | null;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
   leftArm: THREE.Object3D;
@@ -1701,7 +1882,7 @@ export async function hydrateCreatureWithRealModel(
     modelRoot.add(rebarCrown);
   }
 
-  // Bind skeletal AnimationMixer & map named animation clips from the GLB/GLTF
+  // Bind skeletal AnimationMixer & map both native GLB clips and retargeted external motion GLBs
   const mixer = new THREE.AnimationMixer(cloned);
   const actions: Partial<Record<CreatureAnimSlot, THREE.AnimationAction>> = {};
   const availableClips = gltf.animations ?? [];
@@ -1713,8 +1894,48 @@ export async function hydrateCreatureWithRealModel(
     return availableClips.find((c) => c.name.toLowerCase().includes(lower));
   };
 
+  // Capture head & jaw bones on real rig for expressive scanning & bite overlays
+  let rigHeadBone: THREE.Object3D | null = null;
+  let rigJawBone: THREE.Object3D | null = null;
+  cloned.traverse((obj) => {
+    if (!rigHeadBone && /(mixamorig:?head(?!top)|^head)/i.test(obj.name)) {
+      rigHeadBone = obj;
+    }
+    if (!rigJawBone && /jaw/i.test(obj.name)) {
+      rigJawBone = obj;
+    }
+  });
+
+  // Load any external CC0 skeletal motion clips specified for this creature archetype in parallel
+  const extEntries = spec.externalMotionClips
+    ? (Object.entries(spec.externalMotionClips) as Array<[CreatureAnimSlot, CreatureMotionAssetId]>)
+    : [];
+  const loadedExt = await Promise.all(
+    extEntries.map(async ([slot, motionId]) => {
+      const motionGltf = await loadCreatureGltfCached(CREATURE_ANIMATION_MANIFEST[motionId]);
+      return { slot, motionId, clip: motionGltf?.animations?.[0] ?? null };
+    }),
+  );
+
+  let retargetedCount = 0;
+  const retargetedBySlot = new Map<CreatureAnimSlot, THREE.AnimationClip>();
+  const motionStrength = vis.archetype === 'flayed_goliath' ? 0.65 : 0.88;
+  for (const item of loadedExt) {
+    if (!item.clip) continue;
+    const retargeted = retargetMotionClipToRig(
+      item.clip,
+      cloned,
+      `${vis.archetype}_${item.slot}_${item.motionId}`,
+      motionStrength,
+    );
+    if (retargeted) {
+      retargetedBySlot.set(item.slot, retargeted);
+      retargetedCount++;
+    }
+  }
+
   for (const slot of ['idle', 'walk', 'run', 'search', 'windup', 'lunge'] as CreatureAnimSlot[]) {
-    const clip = findClip(spec.clips[slot]) ?? availableClips[0];
+    const clip = retargetedBySlot.get(slot) ?? findClip(spec.clips[slot]) ?? availableClips[0];
     if (clip) {
       const action = mixer.clipAction(clip);
       action.setLoop(THREE.LoopRepeat, Infinity);
@@ -1732,6 +1953,9 @@ export async function hydrateCreatureWithRealModel(
   vis.mixer = mixer;
   vis.actions = actions;
   vis.modelLoaded = true;
+  vis.retargetedMotionCount = retargetedCount;
+  vis.rigHeadBone = rigHeadBone;
+  vis.rigJawBone = rigJawBone;
   if (vis.fallbackGroup) vis.fallbackGroup.visible = false;
   vis.group.add(modelRoot);
   return true;
@@ -1755,28 +1979,18 @@ export function updateCreatureVisualAnimation(
     state === 'windup' ? 5.2 : state === 'lunge' ? 4.2 : searchPhase === 'scanning_last_seen' ? 3.1 : 1.9;
 
   if (vis.modelLoaded && vis.mixer && vis.actions) {
-    const desiredSlot: CreatureAnimSlot =
-      state === 'lunge'
-        ? 'lunge'
-        : state === 'windup'
-          ? 'windup'
-          : searchPhase === 'scanning_last_seen'
-            ? 'search'
-            : state === 'investigate' || speed > 4.2
-              ? 'run'
-              : speed > 0.35
-                ? 'walk'
-                : 'idle';
+    const desiredSlot = selectCreatureAnimSlot(state, searchPhase, speed);
 
     if (desiredSlot !== vis.activeActionSlot) {
       const prev = vis.activeActionSlot ? vis.actions[vis.activeActionSlot] : undefined;
       const next = vis.actions[desiredSlot] ?? vis.actions.walk ?? vis.actions.idle;
       if (next && next !== prev) {
+        const fadeDuration = desiredSlot === 'lunge' || desiredSlot === 'windup' ? 0.14 : 0.24;
         next.reset().setEffectiveTimeScale(desiredSlot === 'lunge' ? 1.45 : desiredSlot === 'run' ? 1.25 : 1.0);
         next.setEffectiveWeight(1);
         next.play();
         if (prev) {
-          prev.crossFadeTo(next, 0.22, false);
+          prev.crossFadeTo(next, fadeDuration, false);
         }
       }
       vis.activeActionSlot = desiredSlot;
@@ -1788,24 +2002,58 @@ export function updateCreatureVisualAnimation(
         desiredSlot === 'lunge'
           ? 1.5
           : desiredSlot === 'windup'
-            ? 1.2
-            : desiredSlot === 'run'
-              ? Math.max(1.0, speed / 3.8)
-              : desiredSlot === 'walk'
-                ? Math.max(0.75, speed / 3.2)
-                : 1.0;
+            ? 1.25
+            : desiredSlot === 'search'
+              ? 0.92
+              : desiredSlot === 'run'
+                ? Math.max(1.05, speed / 3.8)
+                : desiredSlot === 'walk'
+                  ? Math.max(0.78, speed / 3.2)
+                  : 1.0;
       active.timeScale = rate;
     }
 
     vis.mixer.update(dt);
 
-    // Subtle procedural lean/shake layered cleanly on modelRoot for visceral horror telegraphing
+    // Expressive per-state posture, forward chase hunch, searching head sweep & jaw snap layered cleanly on top
     if (vis.modelRoot) {
-      vis.modelRoot.position.y = state === 'windup' ? -0.14 : 0;
+      const targetY =
+        state === 'windup'
+          ? -0.14
+          : state === 'lunge'
+            ? 0.08
+            : searchPhase === 'scanning_last_seen'
+              ? -0.05
+              : 0;
+      const targetPitch =
+        state === 'lunge'
+          ? 0.24
+          : desiredSlot === 'run'
+            ? 0.14
+            : state === 'windup'
+              ? -0.12
+              : searchPhase === 'scanning_last_seen'
+                ? 0.08
+                : 0;
+      vis.modelRoot.position.y = THREE.MathUtils.damp(vis.modelRoot.position.y, targetY, 10, dt);
+      vis.modelRoot.rotation.x = THREE.MathUtils.damp(vis.modelRoot.rotation.x, targetPitch, 9, dt);
       vis.modelRoot.rotation.z =
-        state === 'windup' ? Math.sin(elapsedSec * 24 + seedOffset) * 0.08 : 0;
+        state === 'windup'
+          ? Math.sin(elapsedSec * 24 + seedOffset) * 0.08
+          : desiredSlot === 'run'
+            ? Math.sin(elapsedSec * 9.5 + seedOffset) * 0.045
+            : THREE.MathUtils.damp(vis.modelRoot.rotation.z, 0, 8, dt);
       vis.modelRoot.rotation.y =
-        searchPhase === 'scanning_last_seen' ? scanYawOffset * 0.28 : 0;
+        searchPhase === 'scanning_last_seen' ? scanYawOffset * 0.34 : THREE.MathUtils.damp(vis.modelRoot.rotation.y, 0, 8, dt);
+    }
+
+    if (vis.rigHeadBone && searchPhase === 'scanning_last_seen') {
+      vis.rigHeadBone.rotation.y += scanYawOffset * 0.42;
+    }
+    if (vis.rigJawBone) {
+      if (state === 'windup' || state === 'lunge') {
+        vis.rigJawBone.rotation.z += 0.35 + Math.abs(Math.sin(elapsedSec * 18)) * 0.22;
+      }
     }
     return;
   }

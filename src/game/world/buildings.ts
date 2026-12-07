@@ -172,7 +172,7 @@ function buildEnterableBuilding(opts: {
   width: number;
   height: number;
   depth: number;
-  style: 'shed' | 'pumphouse' | 'bunker' | 'substation';
+  style: 'shed' | 'pumphouse' | 'bunker' | 'substation' | 'workshop';
   mats: MaterialLibrary;
   bMats: ReturnType<typeof createBuildingMaterials>;
   terrain: Terrain3DStorage;
@@ -419,6 +419,26 @@ function buildEnterableBuilding(opts: {
     const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), bMats.windowAmber);
     beacon.position.set(1.4, height + 1.65, 1.0);
     group.add(vent, beaconPole, beacon);
+  } else if (style === 'workshop') {
+    // Distinctive illuminated Sector 4 Crafting Workshop awning, amber sign bar, rooftop exhaust stack & dual beacons
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(width + 0.35, 0.18, 1.35), mats.darkSteel);
+    awning.position.set(0, doorH + 0.45, depth / 2 + 0.62);
+    awning.rotation.x = 0.12;
+    const amberHeader = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 0.36, 0.14), bMats.windowAmber);
+    amberHeader.position.set(0, height - 0.36, depth / 2 + 0.1);
+    const headerFrame = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 0.48, 0.08), mats.hazardStripe);
+    headerFrame.position.set(0, height - 0.36, depth / 2 + 0.04);
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 2.2, 10), mats.rustMetal);
+    stack.position.set(-width * 0.28, height + 1.1, -depth * 0.18);
+    group.add(awning, headerFrame, amberHeader, stack);
+
+    for (const bx of [-width * 0.34, width * 0.34]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.6, 8), mats.darkSteel);
+      pole.position.set(bx, height + 0.95, depth * 0.34);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), bMats.windowAmber);
+      orb.position.set(bx, height + 1.78, depth * 0.34);
+      group.add(pole, orb);
+    }
   }
 
   // 6. Furnished Interior Architecture: Heavy Steel Workbench (back-left), Shelving Rack (right wall), Control Console
@@ -808,7 +828,7 @@ export function buildReworkedFacilityArchitecture(
   ashObstacles.push({ x: 38, y: eastHallY + 4.8, z: -32, hx: 8.8, hy: 4.9, hz: 7.2 });
   aiAvoidanceZones.push({ x: 38, z: -32, radius: 10.0 });
 
-  // 3. TEN FULLY ENTERABLE INTERACTIVE BUILDINGS ACROSS THE EXPANDED EXCLUSION ZONE
+  // 3. FIFTEEN FULLY ENTERABLE INTERACTIVE BUILDINGS ACROSS THE EXPANDED 620m EXCLUSION ZONE
   const enterableSpecs: Array<{
     id: string;
     name: string;
@@ -818,9 +838,21 @@ export function buildReworkedFacilityArchitecture(
     width: number;
     height: number;
     depth: number;
-    style: 'shed' | 'pumphouse' | 'bunker' | 'substation';
+    style: 'shed' | 'pumphouse' | 'bunker' | 'substation' | 'workshop';
   }> = [
-    // Right beside spawn approach so player immediately sees an openable building & indoor tools!
+    // Dedicated Map Crafting Workshop right beside spawn on the west side of the approach plaza!
+    {
+      id: 'crafting_workshop',
+      name: 'Sector 4 Crafting Workshop',
+      x: -11.5,
+      z: 18.2,
+      rotY: 0.45, // Door faces South-East directly toward spawn (0, 26)
+      width: 7.2,
+      height: 4.2,
+      depth: 6.4,
+      style: 'workshop',
+    },
+    // Right beside spawn approach on the east so player immediately sees an openable building & indoor tools!
     {
       id: 'security_shed',
       name: 'Checkpoint Tool Booth',
@@ -892,7 +924,7 @@ export function buildReworkedFacilityArchitecture(
       depth: 10.6,
       style: 'substation',
     },
-    // NEW OUTER SECTOR BUILDINGS (Expanded 440m Exclusion Zone)
+    // MID-RING OUTER SECTOR BUILDINGS
     {
       id: 'nw_depot',
       name: 'NW Fuel Depot Bunker',
@@ -937,6 +969,51 @@ export function buildReworkedFacilityArchitecture(
       depth: 9.6,
       style: 'substation',
     },
+    // FAR-OUTER EXPANDED INDUSTRIAL DISTRICTS (Expanded 620m Sector 4 Perimeter)
+    {
+      id: 'far_nw_radar',
+      name: 'Duga Telemetry Station',
+      x: -118,
+      z: -74,
+      rotY: 0.55,
+      width: 12.2,
+      height: 5.2,
+      depth: 9.2,
+      style: 'bunker',
+    },
+    {
+      id: 'far_ne_waterworks',
+      name: 'Pripyat Cooling Waterworks',
+      x: 118,
+      z: -74,
+      rotY: -0.55,
+      width: 12.2,
+      height: 5.2,
+      depth: 9.2,
+      style: 'pumphouse',
+    },
+    {
+      id: 'far_sw_motor_depot',
+      name: 'SW Armored Motor Depot',
+      x: -116,
+      z: 86,
+      rotY: 1.05,
+      width: 13.4,
+      height: 5.4,
+      depth: 9.8,
+      style: 'substation',
+    },
+    {
+      id: 'far_se_rail_yard',
+      name: 'SE Freight Rail Shed',
+      x: 116,
+      z: 86,
+      rotY: -1.05,
+      width: 13.4,
+      height: 5.4,
+      depth: 9.8,
+      style: 'pumphouse',
+    },
   ];
 
   for (const spec of enterableSpecs) {
@@ -980,6 +1057,10 @@ export function buildReworkedFacilityArchitecture(
     [22, 34],
     [-62, 68],
     [62, 68],
+    [-108, -104],
+    [108, -104],
+    [-108, 112],
+    [108, 112],
   ];
   for (const [wx, wz] of watchtowerCoords) {
     const wy = terrain.getHeightAt(wx, wz);
@@ -993,14 +1074,14 @@ export function buildReworkedFacilityArchitecture(
 
   // 6. Concrete Jersey Road Barriers (oriented JoltPhysics box colliders across inner & outer avenues)
   const barrierCoords: Array<[number, number, number]> = [
-    [-8.5, 21, 0.15],
-    [-14, 14, 0.4],
+    [-5.8, 24.4, 0.18],
+    [-16.8, 12.2, 0.4],
     [14, 12, -0.4],
     [-24, -4, Math.PI / 2],
     [24, -8, Math.PI / 2],
     [-10, -28, 0.25],
     [10, -28, -0.25],
-    // Outer ring road checkpoints
+    // Mid-ring road checkpoints
     [-9.5, 58, 0.12],
     [9.5, 58, -0.12],
     [-56, 8, Math.PI / 2],
@@ -1009,6 +1090,15 @@ export function buildReworkedFacilityArchitecture(
     [54, -22, -0.35],
     [-46, 54, 0.2],
     [46, 54, -0.2],
+    // Far-outer ring checkpoints
+    [-98, 2, Math.PI / 2],
+    [98, 2, Math.PI / 2],
+    [-10, 102, 0.1],
+    [10, 102, -0.1],
+    [-94, -48, 0.4],
+    [94, -48, -0.4],
+    [-92, 74, 0.28],
+    [92, 74, -0.28],
   ];
   for (const [bx, bz, rot] of barrierCoords) {
     const by = terrain.getHeightAt(bx, bz);
@@ -1026,11 +1116,11 @@ export function buildReworkedFacilityArchitecture(
     colliders.push({ x: bx, y: by + 0.55, z: bz, hx: 1.62, hy: 0.58, hz: 0.4, rotY: rot });
   }
 
-  // 7. Terrain-Conforming Soviet Precast PO-2 Concrete Perimeter Fence Panels (Expanded +-102m x +-98m!)
+  // 7. Terrain-Conforming Soviet Precast PO-2 Concrete Perimeter Fence Panels (Expanded +-152m x +-148m!)
   const panelGeo = new THREE.BoxGeometry(8, 3.2, 0.32);
   const postGeo = new THREE.BoxGeometry(0.42, 3.8, 0.42);
-  for (let x = -100; x <= 100; x += 8) {
-    for (const z of [-98, 98]) {
+  for (let x = -148; x <= 148; x += 8) {
+    for (const z of [-146, 148]) {
       const fy = terrain.getHeightAt(x, z);
       const panel = new THREE.Mesh(panelGeo, mats.concreteDark);
       panel.position.set(x, fy + 1.2, z);
@@ -1040,8 +1130,8 @@ export function buildReworkedFacilityArchitecture(
       group.add(post);
     }
   }
-  for (let z = -94; z <= 94; z += 8) {
-    for (const x of [-102, 102]) {
+  for (let z = -142; z <= 142; z += 8) {
+    for (const x of [-152, 152]) {
       const fy = terrain.getHeightAt(x, z);
       const panel = new THREE.Mesh(panelGeo, mats.concreteDark);
       panel.rotation.y = Math.PI / 2;
@@ -1054,7 +1144,7 @@ export function buildReworkedFacilityArchitecture(
   }
 
   // 8. Instanced Red Forest Dead Pines & Pripyat Boulders outside the expanded Sector 4 fence
-  const treeCount = 140;
+  const treeCount = 190;
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.36, 9.5, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
   const canopyGeo = new THREE.ConeGeometry(2.3, 6.8, 6);
@@ -1066,7 +1156,7 @@ export function buildReworkedFacilityArchitecture(
   const tint = new THREE.Color();
   for (let i = 0; i < treeCount; i++) {
     const angle = (i / treeCount) * Math.PI * 2 + (i % 3) * 0.035;
-    const dist = 114 + (i % 7) * 12;
+    const dist = 164 + (i % 8) * 14;
     const tx = Math.cos(angle) * dist;
     const tz = Math.sin(angle) * dist;
     const ty = terrain.getHeightAt(tx, tz);
@@ -1093,13 +1183,13 @@ export function buildReworkedFacilityArchitecture(
   canopies.computeBoundingSphere();
   group.add(trunks, canopies);
 
-  const rockCount = 80;
+  const rockCount = 110;
   const rockGeo = new THREE.DodecahedronGeometry(1.1, 0);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.05 });
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
   for (let i = 0; i < rockCount; i++) {
     const ang = (i / rockCount) * Math.PI * 2 + 0.17;
-    const rad = 98 + (i % 7) * 14;
+    const rad = 154 + (i % 8) * 14;
     const rx = Math.cos(ang) * rad;
     const rz = Math.sin(ang) * rad;
     const ry = terrain.getHeightAt(rx, rz);

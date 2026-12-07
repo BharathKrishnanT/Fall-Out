@@ -58,6 +58,8 @@ const INITIAL_HUD: GameHudSnapshot = {
   lastEventBanner: null,
   endingKind: null,
   endingCutsceneProgress: 0,
+  nearCraftingWorkshop: false,
+  workshopDistanceMeters: 14,
 };
 
 interface SerializedRoomPayload {
@@ -153,6 +155,9 @@ export default function App() {
           channel: 'system',
           timestamp: Date.now(),
         });
+      },
+      onOpenCraftingWorkshop: () => {
+        setCraftingOpen(true);
       },
       onLocalMoveBroadcast: (state) => {
         if (socketRef.current?.connected) {
@@ -503,7 +508,25 @@ export default function App() {
     [playMode, roomCode, appendChat],
   );
 
-  // Global keyboard shortcuts for Pause [Esc/P], Craft [C], Mute [M], Voice [V]
+  const handleToggleCrafting = useCallback(() => {
+    if (craftingOpen) {
+      setCraftingOpen(false);
+      return;
+    }
+    if (engineRef.current?.isNearCraftingWorkshop()) {
+      setCraftingOpen(true);
+    } else {
+      engineRef.current?.notifyWorkshopRequired();
+    }
+  }, [craftingOpen]);
+
+  useEffect(() => {
+    if (craftingOpen && hud.phase === 'playing' && !hud.nearCraftingWorkshop) {
+      setCraftingOpen(false);
+    }
+  }, [craftingOpen, hud.phase, hud.nearCraftingWorkshop]);
+
+  // Global keyboard shortcuts for Pause [Esc/P], Workshop [C] (only inside workshop), Mute [M], Voice [V]
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -526,7 +549,7 @@ export default function App() {
           engineRef.current?.setPhase('playing');
         }
       } else if (e.code === 'KeyC' && hud.phase === 'playing') {
-        setCraftingOpen((v) => !v);
+        handleToggleCrafting();
       } else if (e.code === 'KeyM' && hud.phase === 'playing') {
         if (engineRef.current) setMuted(engineRef.current.toggleMute());
       } else if (e.code === 'KeyV' && hud.phase === 'playing') {
@@ -535,7 +558,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, craftingOpen, handleToggleVoice]);
+  }, [hud.phase, craftingOpen, handleToggleCrafting, handleToggleVoice]);
 
   const handleCreateRoom = (playerName: string, mode: EscapeMode) => {
     setMpError(null);
@@ -598,6 +621,8 @@ export default function App() {
       data-creature-state={hud.creatureState}
       data-creature-dist={hud.creatureDistance}
       data-ending-kind={hud.endingKind ?? ''}
+      data-near-workshop={hud.nearCraftingWorkshop ? '1' : '0'}
+      data-workshop-dist={hud.workshopDistanceMeters}
     >
       {/* Isolated WebGL Canvas Mount Container — never re-renders on HUD state changes */}
       <div ref={canvasMountRef} data-testid="three-canvas-mount" className="fixed inset-0 w-full h-full" />
@@ -635,7 +660,7 @@ export default function App() {
           muted={muted}
           micActive={micActive}
           chatMessages={chatMessages}
-          onToggleCrafting={() => setCraftingOpen((v) => !v)}
+          onToggleCrafting={handleToggleCrafting}
           onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
           onToggleVoice={() => void handleToggleVoice()}
           onToggleMute={() => {

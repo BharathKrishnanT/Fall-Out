@@ -71,9 +71,24 @@ test('buildModeChecklist tracks live progression from scavenging to craftable, c
   const armorItem = mid.sections[1].items[0];
   assert.equal(armorItem.partId, 'lead_armor_kit');
   assert.equal(armorItem.status, 'ready');
-  assert.equal(armorItem.statusText, 'Craft [C]');
+  assert.equal(armorItem.statusText, 'At Workshop');
   assert.equal(armorItem.canCraftNow, true);
-  assert.match(mid.nextAction, /Press \[C\] to craft Lead-Lined Armor Plate/);
+  assert.match(mid.nextAction, /Visit Crafting Workshop .* to assemble Lead-Lined Armor Plate/);
+
+  // Inside the Crafting Workshop: prompts [E] workbench assembly directly
+  const atWorkshop = buildModeChecklist({
+    escapeMode: 'truck',
+    playMode: 'solo',
+    breakers: [true, false, false],
+    inventory: inv,
+    tools: createInitialTools(),
+    craftedParts: [],
+    installedParts: [],
+    playerPos: { x: -11.5, z: 18.2 },
+    nearCraftingWorkshop: true,
+  });
+  assert.equal(atWorkshop.sections[1].items[0].statusText, 'Workshop [E]');
+  assert.match(atWorkshop.nextAction, /Use the Crafting Workshop bench \[E\] to assemble Lead-Lined Armor Plate/);
 
   // Step 2: Part crafted and carried in pack awaiting installation
   const crafted = buildModeChecklist({

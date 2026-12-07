@@ -24,10 +24,10 @@ export function ensureBvhPatched() {
   bvhPatched = true;
 }
 
-export const WORLD_MIN_X = -98;
-export const WORLD_MAX_X = 98;
-export const WORLD_MIN_Z = -94;
-export const WORLD_MAX_Z = 94;
+export const WORLD_MIN_X = -148;
+export const WORLD_MAX_X = 148;
+export const WORLD_MIN_Z = -140;
+export const WORLD_MAX_Z = 142;
 
 export function canCreatureOpenDoor(
   archetype: 'crawler' | 'spike_wraith' | 'jaw_fiend' | 'flayed_goliath',

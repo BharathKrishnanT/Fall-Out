@@ -19,7 +19,15 @@ export type ImportedAssetId =
   | 'crowbar_01'
   | 'desk_lamp_arm_01'
   | 'drawer_cabinet'
-  | 'cement_bag';
+  | 'cement_bag'
+  | 'old_drill_press'
+  | 'bench_vice_01'
+  | 'metal_tool_chest'
+  | 'metal_toolbox'
+  | 'adjustable_wrench'
+  | 'metal_jerrycan_green'
+  | 'medical_box'
+  | 'old_military_crate';
 
 export interface ImportedAssetSpec {
   id: ImportedAssetId;
@@ -194,6 +202,89 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     envIntensity: 0.78,
     castShadow: true,
   },
+  old_drill_press: {
+    id: 'old_drill_press',
+    label: 'Workshop Standing Drill Press',
+    url: '/assets/models/old_drill_press/old_drill_press_1k.gltf',
+    targetHeight: 1.72,
+    tintHex: 0xc4cbc6,
+    roughnessBoost: 0.05,
+    envIntensity: 1.02,
+    castShadow: true,
+    colliderHalfExtents: [0.36, 0.86, 0.36],
+  },
+  bench_vice_01: {
+    id: 'bench_vice_01',
+    label: 'Heavy Cast-Iron Bench Vice',
+    url: '/assets/models/bench_vice_01/bench_vice_01_1k.gltf',
+    targetHeight: 0.24,
+    tintHex: 0xc8ced0,
+    roughnessBoost: 0.04,
+    envIntensity: 1.1,
+    castShadow: false,
+  },
+  metal_tool_chest: {
+    id: 'metal_tool_chest',
+    label: 'Rolling Industrial Tool Chest',
+    url: '/assets/models/metal_tool_chest/metal_tool_chest_1k.gltf',
+    targetHeight: 1.12,
+    tintHex: 0xc2b8b2,
+    roughnessBoost: 0.06,
+    envIntensity: 1.0,
+    castShadow: true,
+    colliderHalfExtents: [0.46, 0.56, 0.32],
+  },
+  metal_toolbox: {
+    id: 'metal_toolbox',
+    label: 'Spare-Parts Steel Toolbox',
+    url: '/assets/models/metal_toolbox/metal_toolbox_1k.gltf',
+    targetHeight: 0.26,
+    tintHex: 0xcac6be,
+    roughnessBoost: 0.04,
+    envIntensity: 1.05,
+    castShadow: false,
+  },
+  adjustable_wrench: {
+    id: 'adjustable_wrench',
+    label: 'Forged Steel Wrench',
+    url: '/assets/models/adjustable_wrench/adjustable_wrench_1k.gltf',
+    targetHeight: 0.06,
+    tintHex: 0xd4d8dc,
+    roughnessBoost: 0.0,
+    envIntensity: 1.18,
+    castShadow: false,
+  },
+  metal_jerrycan_green: {
+    id: 'metal_jerrycan_green',
+    label: 'Pressurized Fuel Jerrycan',
+    url: '/assets/models/metal_jerrycan_green/metal_jerrycan_green_1k.gltf',
+    targetHeight: 0.5,
+    tintHex: 0xbfc7b6,
+    roughnessBoost: 0.06,
+    envIntensity: 0.96,
+    castShadow: true,
+  },
+  medical_box: {
+    id: 'medical_box',
+    label: 'Field Medical Kit Case',
+    url: '/assets/models/medical_box/medical_box_1k.gltf',
+    targetHeight: 0.3,
+    tintHex: 0xd6d8d2,
+    roughnessBoost: 0.05,
+    envIntensity: 0.95,
+    castShadow: false,
+  },
+  old_military_crate: {
+    id: 'old_military_crate',
+    label: 'Heavy Spare-Parts Crate',
+    url: '/assets/models/old_military_crate/old_military_crate_1k.gltf',
+    targetHeight: 0.62,
+    tintHex: 0xc2bea8,
+    roughnessBoost: 0.1,
+    envIntensity: 0.85,
+    castShadow: true,
+    colliderHalfExtents: [0.56, 0.31, 0.38],
+  },
 };
 
 export interface AssetPlacement {
@@ -229,10 +320,10 @@ export function computePivotYOffset(minY: number, maxY: number, scale: number, h
  */
 export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAnchor[]): AssetPlacement[] {
   const list: AssetPlacement[] = [
-    // Checkpoint & Courtyard Concrete Road Barriers (framing entry road & evac corridors)
-    { assetId: 'concrete_road_barrier', x: -7.5, z: 22.5, rotY: 0.14, solid: true },
+    // Checkpoint & Courtyard Concrete Road Barriers (framing entry road & evac corridors; workshop front clear)
+    { assetId: 'concrete_road_barrier', x: -5.4, z: 25.0, rotY: 0.18, solid: true },
     { assetId: 'concrete_road_barrier_02', x: 7.8, z: 22.2, rotY: -0.18, solid: true },
-    { assetId: 'concrete_road_barrier_02', x: -15.5, z: 10.5, rotY: Math.PI * 0.46, solid: true },
+    { assetId: 'concrete_road_barrier_02', x: -16.8, z: 10.5, rotY: Math.PI * 0.46, solid: true },
     { assetId: 'concrete_road_barrier', x: 16.5, z: 10.8, rotY: -Math.PI * 0.44, solid: true },
     { assetId: 'concrete_road_barrier', x: -9.5, z: -18.5, rotY: 0.22, solid: true },
     { assetId: 'concrete_road_barrier_02', x: 10.2, z: -18.2, rotY: -0.25, solid: true },
@@ -244,11 +335,13 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
     { assetId: 'concrete_road_barrier', x: -6.5, z: -38.5, rotY: 0.12, solid: true },
     { assetId: 'concrete_road_barrier_02', x: 6.5, z: -38.5, rotY: -0.12, solid: true },
 
-    // Abandoned Evacuation Vehicles (tarped Soviet-era cars left during 1986 evacuation)
-    { assetId: 'covered_car', x: -16.2, z: 28.5, rotY: 0.52, solid: true },
+    // Abandoned Evacuation Vehicles (tarped Soviet-era cars across inner & expanded outer zones)
+    { assetId: 'covered_car', x: -18.5, z: 28.5, rotY: 0.52, solid: true },
     { assetId: 'covered_car', x: 24.5, z: 26.2, rotY: -1.18, solid: true },
     { assetId: 'covered_car', x: -44.0, z: -8.5, rotY: 1.9, solid: true },
     { assetId: 'covered_car', x: 48.0, z: 12.5, rotY: -0.4, solid: true },
+    { assetId: 'covered_car', x: -102.0, z: 72.0, rotY: 0.65, solid: true },
+    { assetId: 'covered_car', x: 102.0, z: -58.0, rotY: -1.35, solid: true },
 
     // Photoscanned Industrial Barrels, Corroded Isotope Drums, Boron Cement Sacks & Ammo Cases
     { assetId: 'barrel_01', x: -13.4, z: 7.4, rotY: 0.3, solid: true },
@@ -260,8 +353,8 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
     { assetId: 'barrel_03', x: -30.2, z: -11.4, rotY: 0.7, solid: true },
     { assetId: 'barrel_03', x: 28.5, z: -17.0, rotY: 2.3, solid: true },
 
-    { assetId: 'cement_bag', x: -6.8, z: 21.0, rotY: 0.4, solid: false },
-    { assetId: 'cement_bag', x: -6.2, z: 20.6, rotY: 1.2, solid: false },
+    { assetId: 'cement_bag', x: -4.8, z: 23.8, rotY: 0.4, solid: false },
+    { assetId: 'cement_bag', x: -4.4, z: 23.4, rotY: 1.2, solid: false },
     { assetId: 'cement_bag', x: 7.0, z: 20.8, rotY: -0.5, solid: false },
     { assetId: 'cement_bag', x: -4.8, z: -36.5, rotY: 0.2, solid: false },
     { assetId: 'cement_bag', x: 4.8, z: -36.5, rotY: -0.3, solid: false },
@@ -270,7 +363,15 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
     { assetId: 'ammo_box', x: -10.8, z: 7.2, rotY: 0.55, solid: false },
     { assetId: 'ammo_box', x: 19.6, z: 5.5, rotY: -0.4, solid: false },
     { assetId: 'ammo_box', x: -2.0, z: -23.4, rotY: 0.15, solid: false },
-    { assetId: 'ammo_box', x: -5.4, z: 17.5, rotY: 0.9, solid: false },
+    { assetId: 'ammo_box', x: -5.4, z: 14.2, rotY: 0.9, solid: false },
+
+    // Heavy Spare-Parts Military Crates & Fuel Jerrycans beside vehicle bays & Courtyard
+    { assetId: 'old_military_crate', x: -30.2, z: -2.5, rotY: 0.35, solid: true },
+    { assetId: 'metal_jerrycan_green', x: -31.1, z: -1.8, rotY: 0.8, solid: false },
+    { assetId: 'old_military_crate', x: 29.8, z: -8.6, rotY: -0.5, solid: true },
+    { assetId: 'metal_jerrycan_green', x: 30.8, z: -8.0, rotY: 1.2, solid: false },
+    { assetId: 'old_military_crate', x: -4.2, z: -38.8, rotY: 0.15, solid: true },
+    { assetId: 'metal_toolbox', x: -3.2, z: -38.4, rotY: 0.4, solid: false },
 
     // Emergency Zone Lanterns illuminating checkpoints & all 3 extraction vehicles
     { assetId: 'lantern_01', x: -5.8, z: 22.8, rotY: 0.2, solid: false },
@@ -297,6 +398,17 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
     { assetId: 'dead_tree_trunk', x: 26, z: 70, rotY: 0.2, scaleMultiplier: 1.2, solid: true },
     { assetId: 'dead_tree_trunk', x: -42, z: -56, rotY: 2.1, scaleMultiplier: 1.35, solid: true },
     { assetId: 'dead_tree_trunk_02', x: 44, z: -54, rotY: 1.0, scaleMultiplier: 1.2, solid: true },
+    // Far-outer district dead tree snags & spare-parts supply crates across the 620m map
+    { assetId: 'dead_tree_trunk', x: -136, z: -24, rotY: 0.7, scaleMultiplier: 1.3, solid: true },
+    { assetId: 'dead_tree_trunk_02', x: 136, z: -20, rotY: 2.1, scaleMultiplier: 1.35, solid: true },
+    { assetId: 'dead_tree_trunk', x: -134, z: 46, rotY: 1.4, scaleMultiplier: 1.25, solid: true },
+    { assetId: 'dead_tree_trunk_02', x: 134, z: 48, rotY: 0.5, scaleMultiplier: 1.3, solid: true },
+    { assetId: 'old_military_crate', x: -108, z: -64, rotY: 0.3, solid: true },
+    { assetId: 'metal_jerrycan_green', x: -106.5, z: -64, rotY: 1.1, solid: false },
+    { assetId: 'old_military_crate', x: 108, z: -64, rotY: -0.4, solid: true },
+    { assetId: 'old_military_crate', x: -104, z: 78, rotY: 0.8, solid: true },
+    { assetId: 'old_military_crate', x: 104, z: 78, rotY: -0.7, solid: true },
+    { assetId: 'lantern_01', x: -8.2, z: 20.6, rotY: 0.4, solid: false },
   ];
 
   // Furnish enterable buildings with photorealistic caged hanging bunker lights, archive cabinets, desk lamps, stoves, crowbars & ammo boxes
@@ -316,6 +428,61 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
       solid: false,
     });
 
+    // Special full-featured machinery outfit for the Sector 4 Crafting Workshop!
+    if (anchor.buildingId === 'crafting_workshop') {
+      list.push(
+        {
+          assetId: 'old_drill_press',
+          x: anchor.safePos.x,
+          z: anchor.safePos.z,
+          y: anchor.floorY,
+          rotY: anchor.safeRotY + Math.PI * 0.15,
+          solid: false,
+        },
+        {
+          assetId: 'metal_tool_chest',
+          x: anchor.boxPos.x,
+          z: anchor.boxPos.z,
+          y: anchor.floorY,
+          rotY: anchor.boxRotY,
+          solid: false,
+        },
+        {
+          assetId: 'bench_vice_01',
+          x: anchor.benchTopPos.x - 0.55,
+          z: anchor.benchTopPos.z + 0.12,
+          y: anchor.benchTopPos.y,
+          rotY: 0.35,
+          solid: false,
+        },
+        {
+          assetId: 'adjustable_wrench',
+          x: anchor.benchTopPos.x + 0.18,
+          z: anchor.benchTopPos.z + 0.15,
+          y: anchor.benchTopPos.y,
+          rotY: 0.85,
+          solid: false,
+        },
+        {
+          assetId: 'metal_toolbox',
+          x: anchor.itemPos2.x,
+          z: anchor.itemPos2.z,
+          y: anchor.itemPos2.y,
+          rotY: 0.4,
+          solid: false,
+        },
+        {
+          assetId: 'metal_jerrycan_green',
+          x: anchor.propPos.x + 0.6,
+          z: anchor.propPos.z,
+          y: anchor.floorY,
+          rotY: 0.5,
+          solid: false,
+        },
+      );
+      continue;
+    }
+
     // Articulated Soviet desk lamp resting on the workbench top in every building
     list.push({
       assetId: 'desk_lamp_arm_01',
@@ -326,7 +493,7 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
       solid: false,
     });
 
-    // Breaching crowbar resting on workbench in alternating bunkers
+    // Breaching crowbar or spare-parts toolbox & wrench resting on workbenches across bunkers
     if (i % 2 === 0) {
       list.push({
         assetId: 'crowbar_01',
@@ -336,9 +503,18 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
         rotY: 0.65 + i * 0.3,
         solid: false,
       });
+    } else {
+      list.push({
+        assetId: 'metal_toolbox',
+        x: anchor.benchTopPos.x - 0.44,
+        z: anchor.benchTopPos.z - 0.06,
+        y: anchor.benchTopPos.y,
+        rotY: 0.35 + i * 0.4,
+        solid: false,
+      });
     }
 
-    // Soviet archive drawer cabinet OR liquidator barrel stove in interior corners
+    // Soviet archive drawer cabinet, liquidator barrel stove, jerrycan, or medical box in interior corners
     if (i % 3 === 0) {
       list.push({
         assetId: 'barrel_stove',
@@ -359,9 +535,9 @@ export function buildSector4AssetPlacements(interiorAnchors: InteriorPlacementAn
       });
     } else {
       list.push({
-        assetId: 'ammo_box',
+        assetId: 'medical_box',
         x: anchor.itemPos2.x,
-        z: anchor.itemPos2.z + 0.72,
+        z: anchor.itemPos2.z + 0.68,
         y: anchor.floorY,
         rotY: i * 0.8 + 0.3,
         solid: false,

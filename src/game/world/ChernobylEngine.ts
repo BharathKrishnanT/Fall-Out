@@ -29,6 +29,7 @@ import type {
   WeatherType,
 } from '../types';
 import {
+  CRAFTING_WORKSHOP_LOCATION,
   DEFAULT_RADIATION_TIME_SEC,
   ESCAPE_MODE_INFO,
   RECIPES,
@@ -44,7 +45,9 @@ import {
   createEmptyInventory,
   createInitialTools,
   createInitialVitals,
+  getCompassBearing,
   getPlayModeRules,
+  isWithinCraftingWorkshop,
   resolveCreatureStrike,
   stepRadiationClock,
 } from '../rules';
@@ -63,6 +66,7 @@ import {
   buildPowerBreaker,
   buildShieldedTruck,
   buildUndergroundRailway,
+  hydrateEscapeVehicleWithRealModel,
   type BreakerVisual,
   type EscapeVehicleVisual,
 } from './models';
@@ -110,6 +114,7 @@ import {
 import {
   buildArmoredVaultSafe,
   buildChainedSupplyBox,
+  buildCraftingWorkbench,
   buildDynamicPhysicsProp,
   buildIndoorItemPickup,
   buildToolPickup,
@@ -123,6 +128,7 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: GameHudSnapshot) => void;
   onBotChat: (senderName: string, text: string, distanceMeters: number, emotionTier?: CharacterEmotionTier) => void;
   onSystemChat?: (text: string) => void;
+  onOpenCraftingWorkshop?: () => void;
   onLocalMoveBroadcast?: (state: {
     x: number;
     y: number;
@@ -156,8 +162,10 @@ interface ChainedBoxNode {
   group: THREE.Group;
   lidPivot: THREE.Group;
   lockGroup: THREE.Group;
+  lootInteriorGroup: THREE.Group;
   indicatorMat: THREE.MeshStandardMaterial;
   contents: Array<{ res: ResourceId; qty: number }>;
+  bonusMed?: 'first_aid' | 'antirad';
 }
 
 interface VaultSafeNode {
@@ -168,6 +176,7 @@ interface VaultSafeNode {
   group: THREE.Group;
   doorPivot: THREE.Group;
   wheelMesh: THREE.Group;
+  lootInteriorGroup: THREE.Group;
   indicatorMat: THREE.MeshStandardMaterial;
   contents: Array<{ res: ResourceId; qty: number }>;
   bonusMed?: 'first_aid' | 'antirad';
@@ -580,6 +589,11 @@ export class ChernobylEngine {
     this.escapeVisuals = { truck, helicopter: heli, railway: rail };
     this.interactableProxies.push(truck.hitProxy, heli.hitProxy, rail.hitProxy);
 
+    // Hydrate all 3 extraction vehicles asynchronously with real standalone PBR 3D GLB models!
+    void hydrateEscapeVehicleWithRealModel('truck', truck, this.isSoftwareGl);
+    void hydrateEscapeVehicleWithRealModel('helicopter', heli, this.isSoftwareGl);
+    void hydrateEscapeVehicleWithRealModel('railway', rail, this.isSoftwareGl);
+
     // Active Escape Route Extraction Beacon Pillar + Pulsing Ground Ring (visually spotlights the active escape mode!)
     const beaconGroup = new THREE.Group();
     const beamMat = new THREE.MeshBasicMaterial({
@@ -640,6 +654,11 @@ export class ChernobylEngine {
       { x: 60, z: 32, kind: 'salvage', contents: [{ res: 'steel_plate', qty: 2 }, { res: 'welding_rod', qty: 2 }] },
       { x: -8, z: 64, kind: 'salvage', contents: [{ res: 'copper_wire', qty: 2 }, { res: 'battery_pack', qty: 2 }] },
       { x: 10, z: 72, kind: 'medical', contents: [{ res: 'iodine_vial', qty: 2 }, { res: 'bandage_roll', qty: 2 }] },
+      // Far-Outer Expanded 620m Exclusion Zone Supply Crates & Medical Lockers
+      { x: -102, z: -56, kind: 'salvage', contents: [{ res: 'fuel_cell', qty: 2 }, { res: 'turbine_bearing', qty: 2 }] },
+      { x: 102, z: -56, kind: 'salvage', contents: [{ res: 'circuit_board', qty: 2 }, { res: 'battery_pack', qty: 2 }] },
+      { x: -102, z: 66, kind: 'salvage', contents: [{ res: 'lead_sheet', qty: 2 }, { res: 'steel_plate', qty: 2 }, { res: 'welding_rod', qty: 2 }] },
+      { x: 102, z: 66, kind: 'medical', contents: [{ res: 'bandage_roll', qty: 2 }, { res: 'antiseptic', qty: 2 }, { res: 'iodine_vial', qty: 2 }] },
     ];
 
     lootSpecs.forEach((spec, idx) => {
@@ -679,6 +698,7 @@ export class ChernobylEngine {
       pos: THREE.Vector3,
       rotY: number,
       contents: Array<{ res: ResourceId; qty: number }>,
+      bonusMed?: 'first_aid' | 'antirad',
     ) => {
       const built = buildChainedSupplyBox(this.mats, id);
       built.group.position.copy(pos);
@@ -703,8 +723,10 @@ export class ChernobylEngine {
         group: built.group,
         lidPivot: built.lidPivot,
         lockGroup: built.lockGroup,
+        lootInteriorGroup: built.lootInteriorGroup,
         indicatorMat: built.indicatorMat,
         contents,
+        bonusMed,
       });
     };
 
@@ -739,6 +761,7 @@ export class ChernobylEngine {
         group: built.group,
         doorPivot: built.doorPivot,
         wheelMesh: built.wheelMesh,
+        lootInteriorGroup: built.lootInteriorGroup,
         indicatorMat: built.indicatorMat,
         contents,
         bonusMed,
@@ -810,15 +833,36 @@ export class ChernobylEngine {
       });
     };
 
-    // Populate all 6 enterable building interiors with tools, locked boxes, safes, indoor pickups & Jolt props
+    // Populate all 15 enterable building interiors with the Crafting Workshop bench, tools, stocked safes & chained boxes, indoor pickups & Jolt props
     for (const anchor of this.interiorAnchors) {
-      if (anchor.buildingId === 'security_shed') {
-        addToolPickup('tool_bolt_shed', 'bolt_cutters', anchor.benchTopPos, 0.2);
-        addChainedBox('box_shed', 'Checkpoint Security Box', anchor.boxPos, anchor.boxRotY, [
-          { res: 'steel_plate', qty: 2 },
-          { res: 'lead_sheet', qty: 2 },
-          { res: 'welding_rod', qty: 2 },
+      if (anchor.buildingId === 'crafting_workshop') {
+        const workbench = buildCraftingWorkbench(this.mats);
+        workbench.group.position.copy(anchor.benchTopPos);
+        workbench.group.rotation.y = anchor.safeRotY;
+        workbench.hitProxy.geometry.computeBoundsTree();
+        this.scene.add(workbench.group);
+        this.interactableProxies.push(workbench.hitProxy);
+        addIndoorItem('indoor_workshop_spares', 'Workshop Spare Parts Kit', 'tech_salvage', anchor.itemPos2, 0.2, [
+          { res: 'steel_plate', qty: 1 },
+          { res: 'copper_wire', qty: 1 },
+          { res: 'welding_rod', qty: 1 },
         ]);
+        addDynamicProp('prop_workshop_crate', 'crate', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
+      } else if (anchor.buildingId === 'security_shed') {
+        addToolPickup('tool_bolt_shed', 'bolt_cutters', anchor.benchTopPos, 0.2);
+        addChainedBox(
+          'box_shed',
+          'Checkpoint Spare-Parts Box',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'steel_plate', qty: 2 },
+            { res: 'lead_sheet', qty: 2 },
+            { res: 'welding_rod', qty: 2 },
+            { res: 'copper_wire', qty: 1 },
+          ],
+          'first_aid',
+        );
         addIndoorItem(
           'indoor_shed_med',
           'Field Trauma Case',
@@ -1009,28 +1053,158 @@ export class ChernobylEngine {
           ],
           'first_aid',
         );
-        addChainedBox('box_e_hangar', 'Annex Spare Parts Chest', anchor.boxPos, anchor.boxRotY, [
-          { res: 'battery_pack', qty: 2 },
-          { res: 'steel_plate', qty: 2 },
-        ]);
+        addChainedBox(
+          'box_e_hangar',
+          'Annex Spare Parts Chest',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'battery_pack', qty: 2 },
+            { res: 'steel_plate', qty: 2 },
+            { res: 'copper_wire', qty: 2 },
+          ],
+          'antirad',
+        );
         addIndoorItem('indoor_e_hangar_iodine', 'Annex Radiation Meds', 'iodine_pack', anchor.itemPos2, 0, [
           { res: 'iodine_vial', qty: 2 },
         ], 'antirad');
         addDynamicProp('prop_e_hangar_crate', 'crate', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
+      } else if (anchor.buildingId === 'far_nw_radar') {
+        addToolPickup('tool_plasma_farnw', 'plasma_cutter', anchor.benchTopPos, 0.1);
+        addVaultSafe(
+          'safe_far_nw',
+          'Duga Telemetry Vault Safe',
+          anchor.safePos,
+          anchor.safeRotY,
+          [
+            { res: 'circuit_board', qty: 3 },
+            { res: 'battery_pack', qty: 2 },
+            { res: 'copper_wire', qty: 3 },
+          ],
+          'antirad',
+        );
+        addChainedBox(
+          'box_far_nw',
+          'Radar Spare-Parts Chest',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'lead_sheet', qty: 2 },
+            { res: 'turbine_bearing', qty: 2 },
+            { res: 'welding_rod', qty: 2 },
+          ],
+          'first_aid',
+        );
+        addIndoorItem('indoor_farnw_med', 'Telemetry Trauma Kit', 'med_case', anchor.itemPos2, 0.2, [
+          { res: 'bandage_roll', qty: 2 },
+          { res: 'antiseptic', qty: 2 },
+        ], 'first_aid');
+        addDynamicProp('prop_farnw_crate', 'crate', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
+      } else if (anchor.buildingId === 'far_ne_waterworks') {
+        addToolPickup('tool_bolt_farne', 'bolt_cutters', anchor.benchTopPos, -0.15);
+        addVaultSafe(
+          'safe_far_ne',
+          'Waterworks Turbine Safe',
+          anchor.safePos,
+          anchor.safeRotY,
+          [
+            { res: 'turbine_bearing', qty: 3 },
+            { res: 'fuel_cell', qty: 3 },
+            { res: 'steel_plate', qty: 2 },
+          ],
+          'first_aid',
+        );
+        addChainedBox(
+          'box_far_ne',
+          'Waterworks Valve & Spare Box',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'copper_wire', qty: 2 },
+            { res: 'fuel_cell', qty: 2 },
+            { res: 'welding_rod', qty: 2 },
+          ],
+          'antirad',
+        );
+        addIndoorItem('indoor_farne_iodine', 'Waterworks Iodine Reserve', 'iodine_pack', anchor.itemPos2, 0, [
+          { res: 'iodine_vial', qty: 2 },
+        ], 'antirad');
+        addDynamicProp('prop_farne_barrel', 'barrel', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
+      } else if (anchor.buildingId === 'far_sw_motor_depot') {
+        addVaultSafe(
+          'safe_far_sw',
+          'Motor Depot Armored Safe',
+          anchor.safePos,
+          anchor.safeRotY,
+          [
+            { res: 'lead_sheet', qty: 3 },
+            { res: 'fuel_cell', qty: 2 },
+            { res: 'battery_pack', qty: 2 },
+          ],
+          'first_aid',
+        );
+        addChainedBox(
+          'box_far_sw',
+          'Armored Motor Spare Box',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'steel_plate', qty: 3 },
+            { res: 'welding_rod', qty: 2 },
+            { res: 'circuit_board', qty: 2 },
+          ],
+          'antirad',
+        );
+        addIndoorItem('indoor_farsw_tech', 'Depot Diesel Injectors', 'tech_salvage', anchor.benchTopPos, 0.25, [
+          { res: 'fuel_cell', qty: 2 },
+          { res: 'copper_wire', qty: 2 },
+        ]);
+        addDynamicProp('prop_farsw_barrel', 'barrel', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
+      } else if (anchor.buildingId === 'far_se_rail_yard') {
+        addVaultSafe(
+          'safe_far_se',
+          'Freight Yard Vault Safe',
+          anchor.safePos,
+          anchor.safeRotY,
+          [
+            { res: 'copper_wire', qty: 3 },
+            { res: 'circuit_board', qty: 2 },
+            { res: 'turbine_bearing', qty: 2 },
+          ],
+          'antirad',
+        );
+        addChainedBox(
+          'box_far_se',
+          'Locomotive Spare-Parts Box',
+          anchor.boxPos,
+          anchor.boxRotY,
+          [
+            { res: 'steel_plate', qty: 2 },
+            { res: 'battery_pack', qty: 2 },
+            { res: 'lead_sheet', qty: 2 },
+          ],
+          'first_aid',
+        );
+        addIndoorItem('indoor_farse_med', 'Rail Yard Trauma Pack', 'med_case', anchor.itemPos2, -0.1, [
+          { res: 'bandage_roll', qty: 2 },
+          { res: 'antiseptic', qty: 2 },
+        ], 'first_aid');
+        addDynamicProp('prop_farse_crate', 'crate', anchor.propPos.x, anchor.propPos.z, anchor.floorY);
       }
     }
 
-    // Outdoor Courtyard Chained Box & Armored Safe + Pushable JoltPhysics Barrels, Crates & Concrete Rubble
+    // Outdoor Courtyard & Far-Outer Chained Boxes & Armored Safes stocked with spares & items
     addChainedBox(
       'box_courtyard',
-      'Courtyard Chained Box',
-      new THREE.Vector3(-4.2, groundY(-4.2, 18.2), 18.2),
+      'Courtyard Spare-Parts Box',
+      new THREE.Vector3(-5.0, groundY(-5.0, 15.2), 15.2),
       0.32,
       [
         { res: 'lead_sheet', qty: 2 },
         { res: 'copper_wire', qty: 2 },
         { res: 'battery_pack', qty: 1 },
       ],
+      'first_aid',
     );
     addVaultSafe(
       'safe_courtyard',
@@ -1043,6 +1217,30 @@ export class ChernobylEngine {
         { res: 'circuit_board', qty: 2 },
       ],
       'antirad',
+    );
+    addChainedBox(
+      'box_south_highway',
+      'Southern Checkpoint Spare Box',
+      new THREE.Vector3(6.5, groundY(6.5, 86), 86),
+      -0.25,
+      [
+        { res: 'steel_plate', qty: 2 },
+        { res: 'fuel_cell', qty: 2 },
+        { res: 'welding_rod', qty: 2 },
+      ],
+      'antirad',
+    );
+    addVaultSafe(
+      'safe_south_highway',
+      'Evacuation Highway Vault Safe',
+      new THREE.Vector3(-7.5, groundY(-7.5, 92), 92),
+      0.22,
+      [
+        { res: 'circuit_board', qty: 2 },
+        { res: 'battery_pack', qty: 2 },
+        { res: 'lead_sheet', qty: 2 },
+      ],
+      'first_aid',
     );
 
     // Pushable JoltPhysics crates, industrial drums & concrete rubble chunks across inner & expanded outer yards
@@ -1059,7 +1257,7 @@ export class ChernobylEngine {
       ['prop_yard_crate_4', 'crate', 4.5, -15.5],
       ['prop_yard_rubble_3', 'rubble', -9.2, -16.8],
       ['prop_yard_barrel_5', 'barrel', 13.5, -29.0],
-      // Outer expanded perimeter pushable objects (creatures & player scatter them physically)
+      // Mid-ring & far-outer expanded perimeter pushable objects (creatures & player scatter them physically)
       ['prop_outer_barrel_w', 'barrel', -52, 16],
       ['prop_outer_crate_w', 'crate', -54, -14],
       ['prop_outer_rubble_w', 'rubble', -62, 26],
@@ -1069,6 +1267,10 @@ export class ChernobylEngine {
       ['prop_outer_crate_s1', 'crate', -4.5, 52],
       ['prop_outer_barrel_s1', 'barrel', 5.2, 54],
       ['prop_outer_rubble_s2', 'rubble', 3.2, 66],
+      ['prop_far_barrel_nw', 'barrel', -106, -54],
+      ['prop_far_crate_ne', 'crate', 106, -54],
+      ['prop_far_barrel_sw', 'barrel', -104, 70],
+      ['prop_far_crate_se', 'crate', 104, 70],
     ];
     for (const [pid, kind, px, pz] of outdoorDynamicProps) {
       addDynamicProp(pid, kind, px, pz);
@@ -1249,6 +1451,7 @@ export class ChernobylEngine {
       box.openProgress = 0;
       box.lidPivot.rotation.x = 0;
       box.lockGroup.visible = true;
+      box.lootInteriorGroup.visible = true;
       box.indicatorMat.color.setHex(0xe69f2c);
       box.indicatorMat.emissive.setHex(0xd47d17);
       box.indicatorMat.emissiveIntensity = 1.6;
@@ -1260,6 +1463,7 @@ export class ChernobylEngine {
       safe.openProgress = 0;
       safe.doorPivot.rotation.y = 0;
       safe.wheelMesh.rotation.z = 0;
+      safe.lootInteriorGroup.visible = true;
       safe.indicatorMat.color.setHex(0xd64030);
       safe.indicatorMat.emissive.setHex(0xc22b1e);
       safe.indicatorMat.emissiveIntensity = 1.6;
@@ -1475,6 +1679,9 @@ export class ChernobylEngine {
       if (heli.rotor) {
         heli.rotor.rotation.y += dt * (12 + t * 26);
       }
+      if (heli.tailRotor) {
+        heli.tailRotor.rotation.x += dt * (18 + t * 34);
+      }
       heli.beaconMat.emissiveIntensity = 3.8 + Math.sin(this.endingCutsceneElapsed * 12) * 1.6;
 
       // Vertical hover lift (0..0.38), then pitch forward and bank high over Reactor No. 4 (0.38..1.0)
@@ -1689,7 +1896,31 @@ export class ChernobylEngine {
     return res.message;
   }
 
+  public isNearCraftingWorkshop(): boolean {
+    const px = this.physics?.playerBody.position.x ?? 0;
+    const pz = this.physics?.playerBody.position.z ?? 26;
+    return isWithinCraftingWorkshop(px, pz);
+  }
+
+  public notifyWorkshopRequired() {
+    const px = this.physics?.playerBody.position.x ?? 0;
+    const pz = this.physics?.playerBody.position.z ?? 26;
+    const dist = Math.round(
+      Math.hypot(CRAFTING_WORKSHOP_LOCATION.x - px, CRAFTING_WORKSHOP_LOCATION.z - pz),
+    );
+    const dir = getCompassBearing(px, pz, CRAFTING_WORKSHOP_LOCATION.x, CRAFTING_WORKSHOP_LOCATION.z);
+    this.audio.playRadioChirp();
+    this.setBanner(
+      `Crafting requires the ${CRAFTING_WORKSHOP_LOCATION.name} (${dist}m ${dir}) — enter & use the workbench [E].`,
+    );
+    this.emitHud();
+  }
+
   public craftItem(recipeId: CraftedItemId): { ok: boolean; message: string } {
+    if (!this.isNearCraftingWorkshop()) {
+      this.notifyWorkshopRequired();
+      return { ok: false, message: `Visit the ${CRAFTING_WORKSHOP_LOCATION.name} to craft items.` };
+    }
     const recipe = RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return { ok: false, message: 'Unknown blueprint.' };
     if (recipe.category === 'tool' && this.tools[recipe.id as ToolId]) {
@@ -1973,18 +2204,29 @@ export class ChernobylEngine {
       return;
     }
 
+    if (this.interactTargetId === 'crafting_workshop_bench') {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      this.heldKeys.clear();
+      this.audio.playRadioChirp();
+      this.callbacks.onOpenCraftingWorkshop?.();
+      return;
+    }
+
     if (this.interactTargetId.startsWith('box_')) {
       const box = this.chainedBoxes.find((b) => b.id === this.interactTargetId);
       if (box && !box.opened) {
         const gate = canOpenContainer('locked_box', this.tools);
         if (!gate.canOpen) {
           this.audio.playRadioChirp();
-          this.setBanner('Chained Supply Box requires Heavy Bolt Cutters — check Checkpoint Tool Booth or Craft [C].');
+          this.setBanner('Chained Supply Box requires Heavy Bolt Cutters — check Checkpoint Tool Booth or Crafting Workshop.');
           this.emitHud();
           return;
         }
         box.opened = true;
         box.lockGroup.visible = false;
+        box.lootInteriorGroup.visible = false;
         box.indicatorMat.color.setHex(0x46c97d);
         box.indicatorMat.emissive.setHex(0x2ea660);
         box.indicatorMat.emissiveIntensity = 1.9;
@@ -1992,6 +2234,13 @@ export class ChernobylEngine {
         for (const c of box.contents) {
           this.inventory[c.res] = (this.inventory[c.res] ?? 0) + c.qty;
           gained.push(`+${c.qty} ${RESOURCE_META[c.res].short}`);
+        }
+        if (box.bonusMed === 'first_aid') {
+          this.vitals = { ...this.vitals, firstAidKits: this.vitals.firstAidKits + 1 };
+          gained.push('+1 First-Aid');
+        } else if (box.bonusMed === 'antirad') {
+          this.vitals = { ...this.vitals, antiRadMeds: this.vitals.antiRadMeds + 1 };
+          gained.push('+1 Anti-Rad');
         }
         this.audio.playBoltCut();
         this.setBanner(`Snapped lock on ${box.label}: ${gained.join(', ')}`);
@@ -2006,11 +2255,12 @@ export class ChernobylEngine {
         const gate = canOpenContainer('locked_safe', this.tools);
         if (!gate.canOpen) {
           this.audio.playRadioChirp();
-          this.setBanner('Armored Vault Safe requires Industrial Plasma Cutter — check East Relay Bunker / SW Bay or Craft [C].');
+          this.setBanner('Armored Vault Safe requires Industrial Plasma Cutter — check East Relay Bunker / SW Bay or Crafting Workshop.');
           this.emitHud();
           return;
         }
         safe.opened = true;
+        safe.lootInteriorGroup.visible = false;
         safe.indicatorMat.color.setHex(0x46c97d);
         safe.indicatorMat.emissive.setHex(0x2ea660);
         safe.indicatorMat.emissiveIntensity = 2.0;
@@ -2109,7 +2359,7 @@ export class ChernobylEngine {
         const missingPower = check.powerCount < 3 ? `Restore power (${check.powerCount}/3). ` : '';
         const missingParts =
           check.partsCount < check.totalParts
-            ? `Craft & install ${check.totalParts - check.partsCount} more vehicle component(s) [C].`
+            ? `Assemble ${check.totalParts - check.partsCount} more component(s) at the Crafting Workshop.`
             : '';
         this.setBanner(`${missingPower}${missingParts}`.trim());
         this.emitHud();
@@ -2333,9 +2583,11 @@ export class ChernobylEngine {
         const maxDist =
           pData.kind === 'escape'
             ? 7.2
-            : pData.kind === 'door' || pData.kind === 'breaker'
-              ? 3.8
-              : 3.3;
+            : pData.kind === 'crafting_workshop'
+              ? 4.4
+              : pData.kind === 'door' || pData.kind === 'breaker'
+                ? 3.8
+                : 3.3;
         proxy.getWorldPosition(_vec3);
         const d = Math.hypot(_vec3.x - px, _vec3.z - pz);
         if (d < maxDist && d < bestScore) {
@@ -2355,7 +2607,10 @@ export class ChernobylEngine {
     };
     if (!data.interactId) return;
 
-    if (data.kind === 'door') {
+    if (data.kind === 'crafting_workshop') {
+      this.nearbyPrompt = '[E] Open Sector 4 Crafting Workshop';
+      this.interactTargetId = data.interactId;
+    } else if (data.kind === 'door') {
       const door = this.doors.find((d) => d.id === data.interactId);
       if (door) {
         this.nearbyPrompt = door.isOpen
@@ -3126,10 +3381,13 @@ export class ChernobylEngine {
       entry.visual.group.rotation.y = entry.data.yaw + Math.PI;
     }
 
-    // Spin helicopter rotor if powered and repaired
+    // Spin helicopter main & tail rotors if powered and repaired (and gentle idle drift otherwise)
+    const heliReady = checkEscapeReady('helicopter', this.breakers, this.installedParts).ready;
     if (this.escapeVisuals.helicopter.rotor) {
-      const heliReady = checkEscapeReady('helicopter', this.breakers, this.installedParts).ready;
-      this.escapeVisuals.helicopter.rotor.rotation.y += dt * (heliReady ? 14 : 0.35);
+      this.escapeVisuals.helicopter.rotor.rotation.y += dt * (heliReady ? 14 : 0.45);
+    }
+    if (this.escapeVisuals.helicopter.tailRotor) {
+      this.escapeVisuals.helicopter.tailRotor.rotation.x += dt * (heliReady ? 22 : 0.8);
     }
 
     this.updateWeatherParticles(dt, px, pz, _vec3.x, _vec3.z);
@@ -3279,6 +3537,10 @@ export class ChernobylEngine {
         this.endingCutsceneDuration > 0
           ? Math.max(0, Math.min(1, this.endingCutsceneElapsed / this.endingCutsceneDuration))
           : 0,
+      nearCraftingWorkshop: isWithinCraftingWorkshop(px, pz),
+      workshopDistanceMeters: Math.round(
+        Math.hypot(CRAFTING_WORKSHOP_LOCATION.x - px, CRAFTING_WORKSHOP_LOCATION.z - pz),
+      ),
     });
   }
 
