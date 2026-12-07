@@ -119,6 +119,20 @@ import {
   buildIndoorItemPickup,
   buildToolPickup,
 } from './interactables';
+import {
+  QUALITY_PRESETS,
+  createPerformanceGovernor,
+  quantizeShadowFocus,
+  stepPerformanceGovernor,
+  type PerformanceGovernorState,
+  type QualityPreset,
+} from '../performance';
+import {
+  DEFAULT_USER_SETTINGS,
+  computeHarmonicShake,
+  dampValue,
+  type UserSettings,
+} from '../settings';
 
 const _vec3 = new THREE.Vector3();
 const _forward = new THREE.Vector3();
@@ -142,6 +156,7 @@ export interface EngineCallbacks {
   onPartInstalled?: (partId: CraftedItemId) => void;
   onWeatherChanged?: (weather: WeatherType) => void;
   onReviveRemotePlayer?: (targetId: string) => void;
+  onContextStatusChange?: (lost: boolean) => void;
 }
 
 interface LootNode {
@@ -334,6 +349,10 @@ export class ChernobylEngine {
   private yaw = 0;
   private pitch = -0.04;
   private heldKeys = new Set<string>();
+  private virtualMove = { x: 0, y: 0, sprint: false };
+  private userSettings: UserSettings = { ...DEFAULT_USER_SETTINGS };
+  private currentFov = DEFAULT_USER_SETTINGS.fov;
+  private contextLost = false;
   private isPointerLocked = false;
   private isDraggingLook = false;
   private lastMouseX = 0;
@@ -345,6 +364,25 @@ export class ChernobylEngine {
   private titleCamTime = 0;
   private hudEmitAcc = 0;
   private netSyncAcc = 0;
+  private interactRayAcc = 0.1;
+  private shadowUpdateAcc = 1.0;
+  private ashStepAcc = 0;
+  private propCullAcc = 1.0;
+  private perfGovernor: PerformanceGovernorState = createPerformanceGovernor('high');
+  private activeQuality: QualityPreset = QUALITY_PRESETS.high;
+  private nearbyProxiesScratch: THREE.Object3D[] = [];
+  private prevBotPositionsScratch = new Map<string, { x: number; z: number }>();
+  private remoteTargetsScratch: Array<{
+    id: string;
+    name: string;
+    x: number;
+    z: number;
+    status: 'alive' | 'injured' | 'dead';
+    noisy: boolean;
+  }> = [];
+  private playerPosScratch = new THREE.Vector3();
+  private escapePosScratch = new THREE.Vector3();
+  private worldHeliPosScratch = new THREE.Vector3();
   private nearbyPrompt: string | null = null;
   private interactTargetId: string | null = null;
   private lastFrameTime = performance.now();
@@ -375,10 +413,12 @@ export class ChernobylEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio, this.activeQuality.maxPixelRatio));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -422,21 +462,23 @@ export class ChernobylEngine {
     this.hemiLight = new THREE.HemisphereLight(0x5d7a90, 0x202420, 0.78);
     this.scene.add(this.hemiLight);
 
-    // Warm sodium/twilight directional key light with crisp high-res shadow frustum
+    // Warm sodium/twilight directional key light with tight player-following texel-snapped shadow frustum
     this.keyLight = new THREE.DirectionalLight(0xf3c68a, 1.42);
     this.keyLight.position.set(28, 44, 32);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(this.isSoftwareGl ? 512 : 2048, this.isSoftwareGl ? 512 : 2048);
-    this.keyLight.shadow.camera.near = 5;
-    this.keyLight.shadow.camera.far = 135;
-    const d = 56;
+    const shadowRes = this.isSoftwareGl ? 512 : 1024;
+    this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.keyLight.shadow.camera.near = 4;
+    this.keyLight.shadow.camera.far = 115;
+    const d = 42;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
     this.keyLight.shadow.bias = -0.00045;
-    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
 
     // Cool northern silver moonlight rim DirectionalLight for natural 3D silhouette separation
     this.rimLight = new THREE.DirectionalLight(0xa3b8c7, 0.46);
@@ -1290,23 +1332,48 @@ export class ChernobylEngine {
     const assetColliders = this.assetManager.collectStaticColliders(assetPlacements, this.terrain3d.storage);
     this.staticPropColliders.push(...assetColliders);
     void this.assetManager.populatePlacements(assetPlacements, this.terrain3d.storage, this.renderer);
+    this.updateSmallPropDistanceCulling(0, 26);
   }
 
   private setupWeatherParticles() {
-    const count = 1100;
+    const count = 650;
     this.ashPhysics = createAshPhysicsState(count, 0, 26);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.ashPhysics.positions, 3));
     const mat = new THREE.PointsMaterial({
       color: 0xaabac2,
-      size: 0.16,
+      size: 0.18,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.64,
       depthWrite: false,
     });
     this.weatherParticles = new THREE.Points(geo, mat);
     this.weatherParticles.frustumCulled = false;
     this.scene.add(this.weatherParticles);
+  }
+
+  private applyQualityPreset(preset: QualityPreset) {
+    this.activeQuality = preset;
+    if (this.isSoftwareGl) return;
+    const dpr = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
+    this.renderer.setPixelRatio(dpr);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.postPipeline?.setBloomEnabled(preset.enableBloom);
+    this.postPipeline?.resize(w, h);
+  }
+
+  private updateDynamicShadowFocus(dt: number, focusX: number, focusZ: number) {
+    if (this.isSoftwareGl) return;
+    this.shadowUpdateAcc += dt;
+    if (this.shadowUpdateAcc < this.activeQuality.shadowUpdateIntervalSec) return;
+    this.shadowUpdateAcc = 0;
+    const snapped = quantizeShadowFocus(focusX, focusZ, 84, 1024);
+    this.keyLight.target.position.set(snapped.x, 0, snapped.z);
+    this.keyLight.position.set(snapped.x + 28, 44, snapped.z + 32);
+    this.keyLight.target.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   public previewEscapeMode(escapeMode: EscapeMode) {
@@ -1695,7 +1762,7 @@ export class ChernobylEngine {
         heli.heliAirframe.rotation.z = -Math.sin(forwardT * Math.PI) * 0.24;
       }
 
-      const worldHeliPos = new THREE.Vector3();
+      const worldHeliPos = this.worldHeliPosScratch;
       (heli.heliAirframe ?? heli.group).getWorldPosition(worldHeliPos);
       worldHeliPos.y += 2.2;
 
@@ -1770,6 +1837,8 @@ export class ChernobylEngine {
           this.endingCutsceneElapsed,
           1.2,
           0,
+          loomDist * loomDist,
+          this.isSoftwareGl,
         );
       }
 
@@ -1805,6 +1874,7 @@ export class ChernobylEngine {
       }
     }
 
+    this.updateDynamicShadowFocus(dt, this.camera.position.x, this.camera.position.z);
     this.atmosphere.update(dt, this.elapsedSec + this.endingCutsceneElapsed, this.weather, this.camera.position, this.breakers.every(Boolean));
     this.postPipeline?.update(this.elapsedSec + this.endingCutsceneElapsed, 0.55, this.endingKind === 'gameover_radiation' ? 0.9 : 0.25);
     this.updateWeatherParticles(dt, this.camera.position.x, this.camera.position.z);
@@ -2407,21 +2477,90 @@ export class ChernobylEngine {
     this.bannerTimer = 5.0;
   }
 
+  public applyUserSettings(settings: UserSettings) {
+    this.userSettings = { ...settings };
+    this.audio.setBusVolumes(settings.masterVolume, settings.sfxVolume, settings.ambienceVolume);
+
+    if (settings.quality !== 'auto') {
+      const preset = QUALITY_PRESETS[settings.quality];
+      this.perfGovernor.tier = preset.tier;
+      if (this.activeQuality.tier !== preset.tier) {
+        this.applyQualityPreset(preset);
+      }
+    }
+
+    if (Math.abs(this.currentFov - settings.fov) > 0.1) {
+      this.currentFov = settings.fov;
+      this.camera.fov = settings.fov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public setVirtualMoveInput(x: number, y: number, sprint: boolean) {
+    this.virtualMove.x = Math.max(-1, Math.min(1, x));
+    this.virtualMove.y = Math.max(-1, Math.min(1, y));
+    this.virtualMove.sprint = sprint;
+  }
+
+  public applyTouchLookDelta(dx: number, dy: number) {
+    if (this.phase !== 'playing') return;
+    this.audio.unlock();
+    const sens = 0.0052 * this.userSettings.lookSensitivity;
+    const ySign = this.userSettings.invertY ? -1 : 1;
+    this.yaw -= dx * sens;
+    this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - dy * sens * ySign));
+  }
+
+  public toggleFlashlight() {
+    if (this.phase !== 'playing') return;
+    this.audio.unlock();
+    this.flashlightOn = !this.flashlightOn;
+    this.audio.playFlashlightClick();
+    this.emitHud();
+  }
+
   private bindEvents() {
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('mousemove', this.onMouseMove);
     this.renderer.domElement.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
+
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.heldKeys.clear();
+    this.virtualMove = { x: 0, y: 0, sprint: false };
+    this.callbacks.onContextStatusChange?.(true);
+  };
+
+  private onContextRestored = () => {
+    this.contextLost = false;
+    this.onResize();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.callbacks.onContextStatusChange?.(false);
+  };
+
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.heldKeys.clear();
+      this.virtualMove = { x: 0, y: 0, sprint: false };
+      this.isDraggingLook = false;
+    }
+  };
 
   private onResize = () => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = w / h;
+    this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.postPipeline?.resize(w, h);
@@ -2438,6 +2577,7 @@ export class ChernobylEngine {
 
   private onBlur = () => {
     this.heldKeys.clear();
+    this.virtualMove = { x: 0, y: 0, sprint: false };
     this.isDraggingLook = false;
   };
 
@@ -2461,16 +2601,18 @@ export class ChernobylEngine {
 
   private onMouseMove = (e: MouseEvent) => {
     if (this.phase !== 'playing') return;
+    const sensMul = this.userSettings.lookSensitivity;
+    const ySign = this.userSettings.invertY ? -1 : 1;
     if (this.isPointerLocked) {
-      this.yaw -= e.movementX * 0.0022;
-      this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - e.movementY * 0.0022));
+      this.yaw -= e.movementX * 0.0022 * sensMul;
+      this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - e.movementY * 0.0022 * sensMul * ySign));
     } else if (this.isDraggingLook) {
       const dx = e.clientX - this.lastMouseX;
       const dy = e.clientY - this.lastMouseY;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
-      this.yaw -= dx * 0.0045;
-      this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - dy * 0.0045));
+      this.yaw -= dx * 0.0045 * sensMul;
+      this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - dy * 0.0045 * sensMul * ySign));
     }
   };
 
@@ -2487,9 +2629,7 @@ export class ChernobylEngine {
     if (code === 'KeyE') {
       this.performInteract();
     } else if (code === 'KeyF') {
-      this.flashlightOn = !this.flashlightOn;
-      this.audio.playFlashlightClick();
-      this.emitHud();
+      this.toggleFlashlight();
     } else if (code === 'KeyT') {
       this.toggleCameraMode();
     } else if (code === 'Digit1') {
@@ -2555,13 +2695,27 @@ export class ChernobylEngine {
       }
     }
 
+    // Distance-pre-cull proxies within 9m into a reusable scratch array before BVH raycasting
+    this.nearbyProxiesScratch.length = 0;
+    for (let i = 0; i < this.interactableProxies.length; i++) {
+      const proxy = this.interactableProxies[i];
+      if (proxy.parent && !proxy.parent.visible) continue;
+      proxy.getWorldPosition(_vec3);
+      const dx = _vec3.x - px;
+      const dz = _vec3.z - pz;
+      if (dx * dx + dz * dz < 81) {
+        this.nearbyProxiesScratch.push(proxy);
+      }
+    }
+    if (this.nearbyProxiesScratch.length === 0) return;
+
     // Ensure camera world matrix reflects current frame position/yaw before raycasting
     this.camera.updateMatrixWorld();
 
     // First check BVH-accelerated crosshair raycast (skipping already-collected/opened proxies)
     this.raycaster.setFromCamera(this.screenCenter, this.camera);
     this.raycaster.far = this.cameraMode === 'third_person' ? 8.5 : 5.8;
-    const hits = this.raycaster.intersectObjects(this.interactableProxies, false);
+    const hits = this.raycaster.intersectObjects(this.nearbyProxiesScratch, false);
     let chosen: THREE.Object3D | null = null;
     for (const hit of hits) {
       if (!this.isProxyInteractable(hit.object)) continue;
@@ -2575,7 +2729,7 @@ export class ChernobylEngine {
     // Proximity fallback (7.2m for large escape vehicles, 3.8m for doors/breakers, 3.3m for loot/items)
     if (!chosen) {
       let bestScore = Infinity;
-      for (const proxy of this.interactableProxies) {
+      for (const proxy of this.nearbyProxiesScratch) {
         if (!this.isProxyInteractable(proxy)) continue;
         const pData = proxy.userData as { kind?: string; index?: number; escapeMode?: EscapeMode };
         if (pData.kind === 'breaker' && typeof pData.index === 'number' && this.breakers[pData.index]) continue;
@@ -2686,6 +2840,11 @@ export class ChernobylEngine {
   }
 
   private updateWeatherParticles(dt: number, anchorX: number, anchorZ: number, playerVx = 0, playerVz = 0) {
+    this.ashStepAcc += dt;
+    if (this.ashStepAcc < this.activeQuality.ashStepIntervalSec) return;
+    const stepDt = Math.min(this.ashStepAcc, 0.05);
+    this.ashStepAcc = 0;
+
     const groundY = (x: number, z: number) => this.terrain3d.storage.getHeightAt(x, z);
 
     // Build aerodynamic wake actor list (player + all 4 moving Anomaly Creatures)
@@ -2715,7 +2874,7 @@ export class ChernobylEngine {
 
     stepAshPhysics(
       this.ashPhysics,
-      dt,
+      stepDt,
       this.weather,
       anchorX,
       anchorZ,
@@ -2749,6 +2908,7 @@ export class ChernobylEngine {
       this.flashlight.intensity = 0;
       this.fpArm.group.visible = false;
       this.localPlayerVisual.group.visible = false;
+      this.updateDynamicShadowFocus(dt, lookX, lookZ);
       this.atmosphere.update(dt, this.titleCamTime, this.weather, this.camera.position, false);
       this.postPipeline?.update(this.titleCamTime, 0.12, 0.08);
       this.updateWeatherParticles(dt, cx, cz);
@@ -2794,18 +2954,23 @@ export class ChernobylEngine {
     if (this.heldKeys.has('ArrowLeft')) this.yaw += turnSpeed * dt;
     if (this.heldKeys.has('ArrowRight')) this.yaw -= turnSpeed * dt;
 
-    // Movement input
-    const moveFwd =
+    // Movement input (unified Keyboard + Mobile Virtual Thumbstick)
+    const keyFwd =
       (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
       (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
-    const moveStrafe = (this.heldKeys.has('KeyD') ? 1 : 0) - (this.heldKeys.has('KeyA') ? 1 : 0);
-    const wantsSprint = (this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight')) && moveFwd > 0 && this.stamina > 8;
+    const keyStrafe = (this.heldKeys.has('KeyD') ? 1 : 0) - (this.heldKeys.has('KeyA') ? 1 : 0);
+    const moveFwd = Math.max(-1, Math.min(1, keyFwd + this.virtualMove.y));
+    const moveStrafe = Math.max(-1, Math.min(1, keyStrafe + this.virtualMove.x));
+    const wantsSprint =
+      (this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.virtualMove.sprint) &&
+      moveFwd > 0.15 &&
+      this.stamina > 8;
 
     const weatherCfg = WEATHER_CONFIGS[this.weather];
     const injuredPenalty = this.vitals.status === 'injured' ? 0.38 : 1.0;
     const baseSpeed = (wantsSprint ? 7.6 : 4.8) * weatherCfg.outdoorMoveMultiplier * injuredPenalty;
 
-    if (wantsSprint && (moveFwd !== 0 || moveStrafe !== 0)) {
+    if (wantsSprint && (Math.abs(moveFwd) > 0.05 || Math.abs(moveStrafe) > 0.05)) {
       this.stamina = Math.max(0, this.stamina - 22 * dt);
     } else {
       this.stamina = Math.min(100, this.stamina + 14 * dt);
@@ -2814,8 +2979,9 @@ export class ChernobylEngine {
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     _vec3.set(0, 0, 0).addScaledVector(_forward, moveFwd).addScaledVector(_right, moveStrafe);
-    if (_vec3.lengthSq() > 0.001) {
-      _vec3.normalize().multiplyScalar(baseSpeed);
+    const inputMag = Math.min(1, _vec3.length());
+    if (inputMag > 0.001) {
+      _vec3.normalize().multiplyScalar(baseSpeed * inputMag);
     }
 
     // Animate openable building doors & sync JoltPhysics kinematic door colliders
@@ -2889,11 +3055,27 @@ export class ChernobylEngine {
       }
     }
 
-    // Camera position & trauma shake grounded to Terrain3D player elevation (supports 1P & 3P Hazmat Suit View Modes!)
+    // Camera position, smooth sprint FOV kick, & harmonic trauma shake (game-feel + camera-systems skills)
     const groundOffsetY = this.physics.playerBody.position.y - 0.56;
     const eyeHeight = groundOffsetY + (this.vitals.status === 'injured' ? 0.92 : 1.72);
-    const bobY = Math.sin(this.walkCycle) * 0.045 * Math.min(1, horizontalSpeed / 4);
-    const shake = this.cameraTrauma * this.cameraTrauma * 0.16;
+    const bobScale = 0.25 + 0.75 * this.userSettings.cameraShakeScale;
+    const bobY = Math.sin(this.walkCycle) * 0.042 * bobScale * Math.min(1, horizontalSpeed / 4);
+    const shakeVec = computeHarmonicShake(
+      this.cameraTrauma,
+      this.elapsedSec,
+      this.userSettings.cameraShakeScale,
+    );
+
+    const targetFov =
+      wantsSprint && horizontalSpeed > 2.2
+        ? Math.min(96, this.userSettings.fov + 5.5)
+        : this.userSettings.fov;
+    const nextFov = dampValue(this.currentFov, targetFov, 7.5, dt);
+    if (Math.abs(nextFov - this.currentFov) > 0.02) {
+      this.currentFov = nextFov;
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
 
     if (this.cameraMode === 'third_person') {
       // Sync local player Yellow Protective Hazmat Suit visual + walk/sprint/injured posture
@@ -2933,25 +3115,17 @@ export class ChernobylEngine {
       );
       const terrainUnderCam = this.terrain3d.storage.getHeightAt(safeCam.x, safeCam.z);
       const camY = Math.max(terrainUnderCam + 0.55, eyeHeight + 0.48 - Math.sin(this.pitch) * 1.45);
-      this.camera.position.set(
-        safeCam.x + (Math.random() - 0.5) * shake,
-        camY + (Math.random() - 0.5) * shake,
-        safeCam.z,
-      );
+      this.camera.position.set(safeCam.x + shakeVec.x, camY + shakeVec.y, safeCam.z);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.yaw;
-      this.camera.rotation.x = this.pitch - 0.08 + (Math.random() - 0.5) * shake * 0.5;
-      this.camera.rotation.z = (Math.random() - 0.5) * shake * 0.4;
+      this.camera.rotation.x = this.pitch - 0.08 + shakeVec.pitch;
+      this.camera.rotation.z = shakeVec.roll;
     } else {
-      this.camera.position.set(
-        px + (Math.random() - 0.5) * shake,
-        eyeHeight + bobY + (Math.random() - 0.5) * shake,
-        pz,
-      );
+      this.camera.position.set(px + shakeVec.x, eyeHeight + bobY + shakeVec.y, pz);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.yaw;
-      this.camera.rotation.x = this.pitch + (Math.random() - 0.5) * shake * 0.5;
-      this.camera.rotation.z = (Math.random() - 0.5) * shake * 0.4;
+      this.camera.rotation.x = this.pitch + shakeVec.pitch;
+      this.camera.rotation.z = shakeVec.roll;
     }
 
     // Flashlight battery drain & recharge + First-person / Third-person Yellow Hazmat flashlight glow
@@ -3024,33 +3198,43 @@ export class ChernobylEngine {
     }
     buildVisionOccluders(this.buildingColliders, this.doorOccluderScratch, this.visionOccludersScratch);
 
-    // Build live remote operator list so all 4 creatures hunt remote online teammates too
-    const remoteTargets = Array.from(this.remoteVisuals.values()).map((r) => ({
-      id: r.data.id,
-      name: r.data.name,
-      x: r.data.x,
-      z: r.data.z,
-      status: r.data.status,
-      noisy: r.data.flashlightOn || r.data.speaking,
-    }));
+    // Build live remote operator list (reused scratch buffer) so all 4 creatures hunt remote online teammates too
+    this.remoteTargetsScratch.length = 0;
+    for (const r of this.remoteVisuals.values()) {
+      this.remoteTargetsScratch.push({
+        id: r.data.id,
+        name: r.data.name,
+        x: r.data.x,
+        z: r.data.z,
+        status: r.data.status,
+        noisy: r.data.flashlightOn || r.data.speaking,
+      });
+    }
 
     // Snapshot previous bot positions before Yuka steering so rigid wall/door collision sweeps accurately
-    const prevBotPositions = new Map<string, { x: number; z: number }>();
     for (const bot of this.ai.bots) {
-      prevBotPositions.set(bot.id, { x: bot.vehicle.position.x, z: bot.vehicle.position.z });
+      const slot = this.prevBotPositionsScratch.get(bot.id);
+      if (slot) {
+        slot.x = bot.vehicle.position.x;
+        slot.z = bot.vehicle.position.z;
+      } else {
+        this.prevBotPositionsScratch.set(bot.id, { x: bot.vehicle.position.x, z: bot.vehicle.position.z });
+      }
     }
 
     // Step Yuka AI (4-Creature Multi-Target Anomaly Pack + Yellow-Suit Squad Bots)
     const escapePt = ESCAPE_MODE_INFO[this.escapeMode].position;
+    this.playerPosScratch.set(px, 0, pz);
+    this.escapePosScratch.set(escapePt.x, 0, escapePt.z);
     const aiRes = this.ai.update(
       dt,
-      new THREE.Vector3(px, 0, pz),
+      this.playerPosScratch,
       this.vitals.status,
       wantsSprint || this.flashlightOn,
       weatherCfg.stealthBonus,
       this.breakers,
       this.breakerPositions,
-      new THREE.Vector3(escapePt.x, 0, escapePt.z),
+      this.escapePosScratch,
       (creature) => {
         // Creature strike handler on local player (leaves injured first!)
         const res = resolveCreatureStrike(this.vitals, creature.damage);
@@ -3159,7 +3343,7 @@ export class ChernobylEngine {
           this.emitHud();
         }
       },
-      remoteTargets,
+      this.remoteTargetsScratch,
       (creature, bot, outcome) => {
         const dist = Math.round(Math.hypot(bot.vehicle.position.x - px, bot.vehicle.position.z - pz));
         this.audio.playCreatureScreech({
@@ -3232,7 +3416,7 @@ export class ChernobylEngine {
     // Enforce unbreakable rigid wall + closed-door collision on every AI Squad Bot (prevents walking through walls or doors!)
     for (const bot of this.ai.bots) {
       if (bot.status === 'dead') continue;
-      const prev = prevBotPositions.get(bot.id) ?? { x: bot.vehicle.position.x, z: bot.vehicle.position.z };
+      const prev = this.prevBotPositionsScratch.get(bot.id) ?? { x: bot.vehicle.position.x, z: bot.vehicle.position.z };
       const resolved = this.physics.resolveActorMotion(
         prev.x,
         prev.z,
@@ -3293,6 +3477,8 @@ export class ChernobylEngine {
           vis.group.rotation.y = Math.atan2(c.targetX - c.vehicle.position.x, c.targetZ - c.vehicle.position.z);
         }
       }
+      const dcx = c.vehicle.position.x - this.camera.position.x;
+      const dcz = c.vehicle.position.z - this.camera.position.z;
       updateCreatureVisualAnimation(
         vis,
         dt,
@@ -3302,6 +3488,8 @@ export class ChernobylEngine {
         this.elapsedSec,
         c.homeX,
         c.scanYawOffset,
+        dcx * dcx + dcz * dcz,
+        this.isSoftwareGl,
       );
     }
 
@@ -3391,7 +3579,17 @@ export class ChernobylEngine {
     }
 
     this.updateWeatherParticles(dt, px, pz, _vec3.x, _vec3.z);
-    this.updateInteractRaycast();
+    this.interactRayAcc += dt;
+    if (this.interactRayAcc >= 0.065) {
+      this.interactRayAcc = 0;
+      this.updateInteractRaycast();
+    }
+    this.propCullAcc += dt;
+    if (this.propCullAcc >= 0.45) {
+      this.propCullAcc = 0;
+      this.updateSmallPropDistanceCulling(this.camera.position.x, this.camera.position.z);
+    }
+    this.updateDynamicShadowFocus(dt, px, pz);
 
     // Update atmospheric sky dome, volumetric light cones, lightning & GPU filmic post-processing
     const powerRestored = this.breakers.every(Boolean);
@@ -3453,6 +3651,67 @@ export class ChernobylEngine {
     if (this.hudEmitAcc >= 0.125) {
       this.hudEmitAcc = 0;
       this.emitHud(geigerCpm, aiRes.stalkerDist);
+    }
+  }
+
+  /**
+   * 2Hz fog-range distance culling for small interior/exterior crates, safes, pickups & physics props.
+   * Keeps physics bodies active while hiding distant small props obscured by concrete walls & Chernobyl fog.
+   */
+  private updateSmallPropDistanceCulling(camX: number, camZ: number) {
+    const lootMaxSq = 74 * 74;
+    for (let i = 0; i < this.lootNodes.length; i++) {
+      const n = this.lootNodes[i];
+      const dx = n.pos.x - camX;
+      const dz = n.pos.z - camZ;
+      n.group.visible = dx * dx + dz * dz <= lootMaxSq;
+    }
+
+    const boxMaxSq = 62 * 62;
+    for (let i = 0; i < this.chainedBoxes.length; i++) {
+      const b = this.chainedBoxes[i];
+      const dx = b.group.position.x - camX;
+      const dz = b.group.position.z - camZ;
+      b.group.visible = dx * dx + dz * dz <= boxMaxSq;
+    }
+
+    for (let i = 0; i < this.vaultSafes.length; i++) {
+      const s = this.vaultSafes[i];
+      const dx = s.group.position.x - camX;
+      const dz = s.group.position.z - camZ;
+      s.group.visible = dx * dx + dz * dz <= boxMaxSq;
+    }
+
+    const itemMaxSq = 56 * 56;
+    for (let i = 0; i < this.indoorItems.length; i++) {
+      const it = this.indoorItems[i];
+      if (it.taken) {
+        it.group.visible = false;
+        continue;
+      }
+      const dx = it.group.position.x - camX;
+      const dz = it.group.position.z - camZ;
+      it.group.visible = dx * dx + dz * dz <= itemMaxSq;
+    }
+
+    const toolMaxSq = 60 * 60;
+    for (let i = 0; i < this.toolPickups.length; i++) {
+      const t = this.toolPickups[i];
+      if (t.taken) {
+        t.group.visible = false;
+        continue;
+      }
+      const dx = t.group.position.x - camX;
+      const dz = t.group.position.z - camZ;
+      t.group.visible = dx * dx + dz * dz <= toolMaxSq;
+    }
+
+    const dynMaxSq = 68 * 68;
+    for (let i = 0; i < this.dynamicPropBlueprints.length; i++) {
+      const dp = this.dynamicPropBlueprints[i];
+      const dx = dp.mesh.position.x - camX;
+      const dz = dp.mesh.position.z - camZ;
+      dp.mesh.visible = dx * dx + dz * dz <= dynMaxSq;
     }
   }
 
@@ -3579,16 +3838,41 @@ export class ChernobylEngine {
     const rawDt = (now - this.lastFrameTime) / 1000;
     this.lastFrameTime = now;
 
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.contextLost) {
+      if (this.userSettings.quality === 'auto') {
+        const gov = stepPerformanceGovernor(this.perfGovernor, rawDt);
+        if (gov.changed) {
+          this.applyQualityPreset(gov.preset);
+        }
+      }
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
       this.stepSimulation(dt);
     }
 
-    if (this.postPipeline && !this.isSoftwareGl) {
-      this.postPipeline.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
+    if (!this.contextLost) {
+      if (this.postPipeline && this.activeQuality.enablePostProcessing && !this.isSoftwareGl) {
+        this.postPipeline.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
+
+    // Non-visual runtime metrics hook for automated verification (never shown in UI)
+    (window as unknown as Record<string, unknown>).__sector4Perf = {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      qualityTier: this.activeQuality.tier,
+      smoothedFrameMs: Math.round(this.perfGovernor.smoothedFrameMs * 10) / 10,
+      isSoftwareGl: this.isSoftwareGl,
+      loadedCreatures: Array.from(this.creatureVisuals.entries()).map(([id, v]) => ({
+        id,
+        archetype: v.archetype,
+        modelLoaded: v.modelLoaded,
+        retargetedClips: v.retargetedMotionCount,
+        activeSlot: v.activeActionSlot ?? null,
+      })),
+    };
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.loop);
@@ -3599,17 +3883,22 @@ export class ChernobylEngine {
 
   public dispose() {
     this.disposed = true;
+    delete (window as unknown as Record<string, unknown>).__sector4Perf;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     if (this.simIntervalId) clearInterval(this.simIntervalId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('mousemove', this.onMouseMove);
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.audio.dispose();
     this.physics?.dispose();
     this.terrain3d?.dispose();

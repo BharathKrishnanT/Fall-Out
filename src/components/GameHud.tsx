@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CloudRain,
   Eye,
   Flashlight,
   HeartPulse,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Pause,
   Radio,
   Send,
@@ -32,11 +34,15 @@ interface GameHudProps {
   hud: GameHudSnapshot;
   muted: boolean;
   micActive: boolean;
+  isFullscreen: boolean;
+  isMobileTouch: boolean;
+  reducedFlash: boolean;
   chatMessages: ChatMessage[];
   onToggleCrafting: () => void;
   onToggleCameraMode: () => void;
   onToggleVoice: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
   onPause: () => void;
   onUseFirstAid: () => void;
   onUseAntiRad: () => void;
@@ -50,11 +56,15 @@ export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
   micActive,
+  isFullscreen,
+  isMobileTouch,
+  reducedFlash,
   chatMessages,
   onToggleCrafting,
   onToggleCameraMode,
   onToggleVoice,
   onToggleMute,
+  onToggleFullscreen,
   onPause,
   onUseFirstAid,
   onUseAntiRad,
@@ -65,7 +75,34 @@ export const GameHud: React.FC<GameHudProps> = ({
 }) => {
   const [chatInput, setChatInput] = useState('');
   const [chatChannel, setChatChannel] = useState<'proximity' | 'radio'>('proximity');
-  const [chatExpanded, setChatExpanded] = useState(true);
+  const [chatExpanded, setChatExpanded] = useState(!isMobileTouch);
+  const [ghostHealth, setGhostHealth] = useState(hud.vitals.health);
+  const [damageFlash, setDamageFlash] = useState(false);
+  const prevHealthRef = useRef(hud.vitals.health);
+
+  // Delayed trailing damage ghost bar + brief impact flash (game-feel skill, photosensitivity-safe)
+  useEffect(() => {
+    const current = hud.vitals.health;
+    const prev = prevHealthRef.current;
+    prevHealthRef.current = current;
+
+    if (current < prev - 0.5) {
+      if (!reducedFlash) {
+        setDamageFlash(true);
+        const flashTimer = window.setTimeout(() => setDamageFlash(false), 190);
+        const ghostTimer = window.setTimeout(() => setGhostHealth(current), 280);
+        return () => {
+          window.clearTimeout(flashTimer);
+          window.clearTimeout(ghostTimer);
+        };
+      }
+      const ghostTimer = window.setTimeout(() => setGhostHealth(current), 280);
+      return () => window.clearTimeout(ghostTimer);
+    }
+
+    setGhostHealth(current);
+    return undefined;
+  }, [hud.vitals.health, reducedFlash]);
 
   const playRules = getPlayModeRules(hud.playMode, 1, hud.fillWithBots);
   const weatherCfg = WEATHER_CONFIGS[hud.weather];
@@ -102,17 +139,19 @@ export const GameHud: React.FC<GameHudProps> = ({
   const nextWeather = WEATHER_ORDER[(WEATHER_ORDER.indexOf(hud.weather) + 1) % WEATHER_ORDER.length];
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none select-none">
+    <div className="fixed inset-0 z-10 pointer-events-none select-none safe-area-inset">
       {/* Peripheral damage / radiation / creature proximity screen vignette */}
-      {(isInjured || hud.vitals.health < 45 || creatureNear) && (
+      {(damageFlash || isInjured || hud.vitals.health < 45 || creatureNear) && (
         <div
           className="fixed inset-0 pointer-events-none transition-opacity duration-200"
           style={{
-            boxShadow: isInjured
-              ? 'inset 0 0 110px rgba(210, 38, 28, 0.72)'
-              : creatureNear
-                ? 'inset 0 0 95px rgba(48, 198, 232, 0.35)'
-                : 'inset 0 0 80px rgba(190, 42, 32, 0.42)',
+            boxShadow: damageFlash
+              ? 'inset 0 0 130px rgba(226, 46, 36, 0.78)'
+              : isInjured
+                ? 'inset 0 0 110px rgba(210, 38, 28, 0.72)'
+                : creatureNear
+                  ? 'inset 0 0 95px rgba(48, 198, 232, 0.35)'
+                  : 'inset 0 0 80px rgba(190, 42, 32, 0.42)',
           }}
         />
       )}
@@ -138,29 +177,41 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Top-Center Event Notification Banner (cleared below top action toolbar) */}
+      {/* Event Notification Banner (top-center on desktop, uncluttered bottom-center corridor on mobile) */}
       {hud.lastEventBanner && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 max-w-md px-3.5 py-1.5 bg-[#101314]/92 border border-[#d49b2a]/45 text-xs font-medium text-[#f2f4ef] text-center rounded-sm shadow-lg">
+        <div
+          className={
+            isMobileTouch
+              ? 'fixed bottom-4 left-1/2 -translate-x-1/2 max-w-[350px] px-3 py-1 bg-[#101314]/92 border border-[#d49b2a]/45 text-[11px] font-medium text-[#f2f4ef] text-center truncate rounded-sm shadow-lg'
+              : 'fixed top-16 left-1/2 -translate-x-1/2 max-w-md px-3.5 py-1.5 bg-[#101314]/92 border border-[#d49b2a]/45 text-xs font-medium text-[#f2f4ef] text-center rounded-sm shadow-lg'
+          }
+        >
           {hud.lastEventBanner}
         </div>
       )}
 
-      {/* TOP-LEFT ZONE: Compact Radiation Clock + Squad Status Roster */}
-      <div className="fixed top-3 left-3 w-[288px] flex flex-col gap-2">
-        <div className="bg-[#0e1112]/88 backdrop-blur-sm border border-white/10 p-3 rounded-sm space-y-1.5">
+      {/* TOP-LEFT ZONE: Compact Radiation Clock (+ inline vitals on mobile) + Squad Status Roster */}
+      <div
+        className={`fixed top-3 left-3 flex flex-col gap-2 ${
+          isMobileTouch ? 'w-[218px]' : 'w-[288px]'
+        }`}
+      >
+        <div className="bg-[#0e1112]/94 border border-white/10 p-2.5 sm:p-3 rounded-sm space-y-1.5">
           <div className="flex items-baseline justify-between">
             <div>
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#98a09a]">
                 <span>Lethal Radiation</span>
-                <span
-                  data-testid="active-play-mode"
-                  className="font-mono-tech text-[10px] text-[#d49b2a]"
-                >
-                  · {playRules.label}
-                </span>
+                {!isMobileTouch && (
+                  <span
+                    data-testid="active-play-mode"
+                    className="font-mono-tech text-[10px] text-[#d49b2a]"
+                  >
+                    · {playRules.label}
+                  </span>
+                )}
               </div>
               <div
-                className={`font-display text-2xl font-bold leading-none font-mono-tech tabular-nums mt-0.5 ${
+                className={`font-display text-xl sm:text-2xl font-bold leading-none font-mono-tech tabular-nums mt-0.5 ${
                   isCriticalRad ? 'text-[#ef5348]' : 'text-[#f2f4ef]'
                 }`}
                 data-testid="radiation-clock"
@@ -177,22 +228,49 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] text-[#b4bab5] border-t border-white/10 pt-1.5">
-            <span className="flex items-center gap-1.5 truncate">
-              <CloudRain className="w-3.5 h-3.5 text-[#8cb9c7] shrink-0" />
-              <span className="truncate">{weatherCfg.label}</span>
-            </span>
-            <span className="font-mono-tech tabular-nums shrink-0">
-              Rad {Math.round(hud.vitals.radiationSickness)}%
-              {hud.roomCode ? ` · ${hud.roomCode}` : ''}
-            </span>
-          </div>
+          {/* Mobile compact Health & Stamina inline strip so bottom-left stays completely free for virtual thumbstick */}
+          {isMobileTouch && (
+            <div className="border-t border-white/10 pt-1.5 space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-mono-tech tabular-nums">
+                <span className={isInjured ? 'text-[#ef5348] font-bold' : 'text-[#52d68a] font-semibold'}>
+                  HP {Math.round(hud.vitals.health)}
+                </span>
+                <span className="text-[#9aa19c]">STA {Math.round(hud.stamina)}%</span>
+                <span className="text-[#d49b2a]">RAD {Math.round(hud.vitals.radiationSickness)}%</span>
+              </div>
+              <div className="relative h-1.5 bg-white/10 overflow-hidden">
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#f0b949]/75 transition-all duration-300"
+                  style={{ width: `${Math.max(0, Math.min(100, ghostHealth))}%` }}
+                />
+                <div
+                  className={`relative h-full transition-all duration-150 ${
+                    isInjured || hud.vitals.health < 35 ? 'bg-[#e0483e]' : 'bg-[#46c97d]'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, hud.vitals.health))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!isMobileTouch && (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#b4bab5] border-t border-white/10 pt-1.5">
+              <span className="flex items-center gap-1.5 truncate">
+                <CloudRain className="w-3.5 h-3.5 text-[#8cb9c7] shrink-0" />
+                <span className="truncate">{weatherCfg.label}</span>
+              </span>
+              <span className="font-mono-tech tabular-nums shrink-0">
+                Rad {Math.round(hud.vitals.radiationSickness)}%
+                {hud.roomCode ? ` · ${hud.roomCode}` : ''}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Squad Roster relocated cleanly to Top-Left so Right column stays uncluttered */}
-        {hud.squad.length > 0 && (
+        {/* Squad Roster relocated cleanly to Top-Left on desktop (hidden on compact phones to keep viewport clear) */}
+        {!isMobileTouch && hud.squad.length > 0 && (
           <div
-            className="bg-[#0e1112]/88 backdrop-blur-sm border border-white/10 px-3 py-2 rounded-sm space-y-1 pointer-events-auto"
+            className="bg-[#0e1112]/94 border border-white/10 px-3 py-2 rounded-sm space-y-1 pointer-events-auto"
             data-testid="squad-telemetry"
           >
             <div className="flex items-center justify-between text-[10px] font-medium text-[#98a09a]">
@@ -266,39 +344,45 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* BOTTOM-LEFT ZONE: Operator Vitals, First-Aid [1], Anti-Rad [2], and Breaching Tools */}
-      <div
-        data-testid="vitals-panel"
-        className="fixed bottom-3 left-3 w-[288px] bg-[#0e1112]/88 backdrop-blur-sm border border-white/10 p-3 rounded-sm space-y-2.5 pointer-events-auto"
-      >
-        {isInjured && (
-          <div className="flex items-center justify-between px-2 py-1 bg-[#3d1412] border border-[#ef5348]/70 text-[11px] font-semibold text-[#ffd4d1] rounded-sm">
-            <span className="flex items-center gap-1.5">
-              <ShieldAlert className="w-3.5 h-3.5 text-[#ef5348]" />
-              INJURED — BLEEDING OUT
-            </span>
-            <span className="font-mono-tech tabular-nums">{Math.ceil(hud.vitals.bleedoutTimer)}s</span>
-          </div>
-        )}
+      {/* BOTTOM-LEFT ZONE: Operator Vitals, First-Aid [1], Anti-Rad [2], and Breaching Tools (desktop/tablet) */}
+      {!isMobileTouch && (
+        <div
+          data-testid="vitals-panel"
+          className="fixed bottom-3 left-3 w-[288px] bg-[#0e1112]/94 border border-white/10 p-3 rounded-sm space-y-2.5 pointer-events-auto"
+        >
+          {isInjured && (
+            <div className="flex items-center justify-between px-2 py-1 bg-[#3d1412] border border-[#ef5348]/70 text-[11px] font-semibold text-[#ffd4d1] rounded-sm">
+              <span className="flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5 text-[#ef5348]" />
+                INJURED — BLEEDING OUT
+              </span>
+              <span className="font-mono-tech tabular-nums">{Math.ceil(hud.vitals.bleedoutTimer)}s</span>
+            </div>
+          )}
 
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 font-medium text-[#d5dad6]">
-              <HeartPulse className={`w-3.5 h-3.5 ${isInjured ? 'text-[#ef5348]' : 'text-[#52d68a]'}`} />
-              Health
-            </span>
-            <span className="font-mono-tech tabular-nums font-semibold text-[#f2f4ef]">
-              {Math.round(hud.vitals.health)} / {hud.vitals.maxHealth}
-            </span>
-          </div>
-          <div className="h-1.5 bg-white/10 overflow-hidden">
-            <div
-              className={`h-full transition-all duration-150 ${
-                isInjured || hud.vitals.health < 35 ? 'bg-[#e0483e]' : 'bg-[#46c97d]'
-              }`}
-              style={{ width: `${Math.max(0, Math.min(100, hud.vitals.health))}%` }}
-            />
-          </div>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-[#d5dad6]">
+                <HeartPulse className={`w-3.5 h-3.5 ${isInjured ? 'text-[#ef5348]' : 'text-[#52d68a]'}`} />
+                Health
+              </span>
+              <span className="font-mono-tech tabular-nums font-semibold text-[#f2f4ef]">
+                {Math.round(hud.vitals.health)} / {hud.vitals.maxHealth}
+              </span>
+            </div>
+            <div className="relative h-1.5 bg-white/10 overflow-hidden">
+              <div
+                data-testid="health-ghost-bar"
+                className="absolute inset-y-0 left-0 bg-[#f0b949]/75 transition-all duration-300"
+                style={{ width: `${Math.max(0, Math.min(100, ghostHealth))}%` }}
+              />
+              <div
+                className={`relative h-full transition-all duration-150 ${
+                  isInjured || hud.vitals.health < 35 ? 'bg-[#e0483e]' : 'bg-[#46c97d]'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, hud.vitals.health))}%` }}
+              />
+            </div>
 
           <div className="flex items-center justify-between text-[11px] text-[#9aa19c] pt-0.5">
             <span className="font-mono-tech tabular-nums">Stamina {Math.round(hud.stamina)}%</span>
@@ -369,47 +453,52 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="font-mono-tech font-semibold ml-1">{hud.tools.plasma_cutter ? 'OK' : '--'}</span>
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* TOP-RIGHT ZONE: Compact Utility Bar + Mode Mission Checklist */}
       <div className="fixed top-3 right-3 flex flex-col items-end gap-2">
         <div className="flex items-center gap-1.5 pointer-events-auto">
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="camera-mode-toggle"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleCameraMode();
-            }}
-            aria-label={
-              hud.cameraMode === 'third_person'
-                ? 'Switch to First-Person View'
-                : 'Switch to Third-Person Suit View'
-            }
-            title="Toggle Player View Mode [T]"
-            className={`flex items-center gap-1.5 px-2.5 h-9 border text-xs font-semibold rounded-sm cursor-pointer transition-colors whitespace-nowrap ${
-              hud.cameraMode === 'third_person'
-                ? 'bg-[#2a210f]/95 border-[#d49b2a] text-[#f5d27a]'
-                : 'bg-[#0e1112]/88 hover:bg-[#1c2123] border-white/15 text-[#c5cac4]'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            {hud.cameraMode === 'third_person' ? '3P Suit [T]' : '1P View [T]'}
-          </button>
+          {!isMobileTouch && (
+            <>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="camera-mode-toggle"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleCameraMode();
+                }}
+                aria-label={
+                  hud.cameraMode === 'third_person'
+                    ? 'Switch to First-Person View'
+                    : 'Switch to Third-Person Suit View'
+                }
+                title="Toggle Player View Mode [T]"
+                className={`flex items-center gap-1.5 px-2.5 h-9 border text-xs font-semibold rounded-sm cursor-pointer transition-colors whitespace-nowrap ${
+                  hud.cameraMode === 'third_person'
+                    ? 'bg-[#2a210f]/95 border-[#d49b2a] text-[#f5d27a]'
+                    : 'bg-[#0e1112]/88 hover:bg-[#1c2123] border-white/15 text-[#c5cac4]'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                {hud.cameraMode === 'third_person' ? '3P Suit [T]' : '1P View [T]'}
+              </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onLockPointer();
-            }}
-            title="Lock Mouse Aim"
-            className="px-2.5 h-9 bg-[#0e1112]/88 hover:bg-[#1c2123] border border-white/15 text-xs font-medium text-[#c5cac4] rounded-sm cursor-pointer whitespace-nowrap"
-          >
-            FPS Aim
-          </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onLockPointer();
+                }}
+                title="Lock Mouse Aim"
+                className="px-2.5 h-9 bg-[#0e1112]/88 hover:bg-[#1c2123] border border-white/15 text-xs font-medium text-[#c5cac4] rounded-sm cursor-pointer whitespace-nowrap"
+              >
+                FPS Aim
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -488,6 +577,21 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             tabIndex={-1}
+            data-testid="hud-fullscreen-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleFullscreen();
+            }}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            className="w-9 h-9 flex items-center justify-center bg-[#0e1112]/88 hover:bg-[#1c2123] border border-white/15 text-[#c5cac4] rounded-sm cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
               onPause();
@@ -499,23 +603,25 @@ export const GameHud: React.FC<GameHudProps> = ({
           </button>
         </div>
 
-        {/* Live Mode-Specific Checklist docked cleanly on Top-Right */}
-        <div className="w-[300px]">
+        {/* Live Mode-Specific Checklist docked cleanly on Top-Right (collapsed by default on compact mobile) */}
+        <div className={isMobileTouch ? 'w-[228px]' : 'w-[300px]'}>
           <MissionChecklistPanel
             checklist={missionChecklist}
             variant="hud"
-            defaultExpanded={true}
+            defaultExpanded={!isMobileTouch}
+            compact={isMobileTouch}
             onOpenCrafting={onToggleCrafting}
           />
         </div>
       </div>
 
-      {/* BOTTOM-RIGHT ZONE: Compact Proximity Comms & Squad Commands */}
-      <div
-        data-testid="comms-panel"
-        className="fixed bottom-3 right-3 w-[312px] max-w-[calc(100vw-1.5rem)] pointer-events-auto"
-      >
-        <div className="bg-[#0e1112]/90 backdrop-blur-sm border border-white/10 rounded-sm overflow-hidden">
+      {/* BOTTOM-RIGHT ZONE: Compact Proximity Comms & Squad Commands (desktop/tablet only so mobile touch controls stay uncluttered) */}
+      {!isMobileTouch && (
+        <div
+          data-testid="comms-panel"
+          className="fixed bottom-3 right-3 w-[312px] max-w-[calc(100vw-1.5rem)] pointer-events-auto"
+        >
+        <div className="bg-[#0e1112]/94 border border-white/10 rounded-sm overflow-hidden">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/10">
             <div className="flex items-center gap-2 text-xs font-medium text-[#d5dad6]">
               <Radio className="w-3.5 h-3.5 text-[#d49b2a]" />
@@ -617,7 +723,8 @@ export const GameHud: React.FC<GameHudProps> = ({
             </>
           )}
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -3,6 +3,7 @@ import type { MaterialLibrary } from './textures';
 import type { Terrain3DStorage } from './terrain3d';
 import type { PhysicsObstacle } from './physicsAndAi';
 import type { AshObstacleVolume } from './ashPhysics';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
 
 export interface InteractiveDoorObject {
   id: string;
@@ -343,6 +344,7 @@ function buildEnterableBuilding(opts: {
   doorHitProxy.position.set(leafW / 2, leafH / 2, 0);
   doorHitProxy.userData = { interactId: `door_${id}`, kind: 'door', buildingName: name };
   doorPivot.add(doorHitProxy);
+  mergeStaticMeshesByMaterial(doorPivot, new Set<THREE.Object3D>([doorHitProxy]));
   group.add(doorPivot);
 
   const hingeWorldPos = localToWorld(x, baseY, z, rotY, hingeLocalX, floorTopY + leafH / 2, hingeLocalZ);
@@ -381,10 +383,7 @@ function buildEnterableBuilding(opts: {
       group.add(win);
     }
   }
-  const plinthBand = new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.24, depth + 0.08), mats.hazardStripe);
-  plinthBand.position.y = 0.14;
-  // Keep hazard trim off the doorway opening by placing it only on side & back walls
-  plinthBand.visible = false;
+  // Keep hazard trim off the doorway opening by placing it only on back wall
   const backTrim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.26, 0.06), mats.hazardStripe);
   backTrim.position.set(0, 0.16, -depth / 2 - 0.02);
   group.add(backTrim);
@@ -766,7 +765,6 @@ function buildWatchtower(
     for (const sz of [-1.25, 1.25]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 7.2, 0.28), mats.darkSteel);
       leg.position.set(sx, 3.6, sz);
-      leg.castShadow = true;
       group.add(leg);
     }
   }
@@ -1100,48 +1098,73 @@ export function buildReworkedFacilityArchitecture(
     [-92, 74, 0.28],
     [92, 74, -0.28],
   ];
-  for (const [bx, bz, rot] of barrierCoords) {
+  const barrierCount = barrierCoords.length;
+  const barrierBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.55, 0.72), mats.concreteDark, barrierCount);
+  const barrierTopInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.15, 0.55, 0.36), mats.concrete, barrierCount);
+  const barrierCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.18, 0.14, 0.38), mats.hazardStripe, barrierCount);
+  barrierBaseInst.receiveShadow = true;
+  barrierTopInst.receiveShadow = true;
+
+  const instDummy = new THREE.Object3D();
+  for (let i = 0; i < barrierCount; i++) {
+    const [bx, bz, rot] = barrierCoords[i];
     const by = terrain.getHeightAt(bx, bz);
-    const bGroup = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.55, 0.72), mats.concreteDark);
-    base.position.y = 0.22;
-    const top = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.55, 0.36), mats.concrete);
-    top.position.y = 0.72;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.14, 0.38), mats.hazardStripe);
-    cap.position.y = 1.03;
-    bGroup.add(base, top, cap);
-    bGroup.position.set(bx, by, bz);
-    bGroup.rotation.y = rot;
-    group.add(bGroup);
+    instDummy.rotation.set(0, rot, 0);
+    instDummy.scale.set(1, 1, 1);
+
+    instDummy.position.set(bx, by + 0.22, bz);
+    instDummy.updateMatrix();
+    barrierBaseInst.setMatrixAt(i, instDummy.matrix);
+
+    instDummy.position.set(bx, by + 0.72, bz);
+    instDummy.updateMatrix();
+    barrierTopInst.setMatrixAt(i, instDummy.matrix);
+
+    instDummy.position.set(bx, by + 1.03, bz);
+    instDummy.updateMatrix();
+    barrierCapInst.setMatrixAt(i, instDummy.matrix);
+
     colliders.push({ x: bx, y: by + 0.55, z: bz, hx: 1.62, hy: 0.58, hz: 0.4, rotY: rot });
   }
+  barrierBaseInst.computeBoundingSphere();
+  barrierTopInst.computeBoundingSphere();
+  barrierCapInst.computeBoundingSphere();
+  group.add(barrierBaseInst, barrierTopInst, barrierCapInst);
 
-  // 7. Terrain-Conforming Soviet Precast PO-2 Concrete Perimeter Fence Panels (Expanded +-152m x +-148m!)
+  // 7. Instanced Terrain-Conforming Soviet Precast PO-2 Concrete Perimeter Fence Panels (Expanded +-152m x +-148m!)
   const panelGeo = new THREE.BoxGeometry(8, 3.2, 0.32);
   const postGeo = new THREE.BoxGeometry(0.42, 3.8, 0.42);
+  const fenceEntries: Array<{ px: number; py: number; pz: number; rotY: number; postX: number; postZ: number }> = [];
   for (let x = -148; x <= 148; x += 8) {
     for (const z of [-146, 148]) {
       const fy = terrain.getHeightAt(x, z);
-      const panel = new THREE.Mesh(panelGeo, mats.concreteDark);
-      panel.position.set(x, fy + 1.2, z);
-      group.add(panel);
-      const post = new THREE.Mesh(postGeo, mats.concrete);
-      post.position.set(x - 4, fy + 1.5, z);
-      group.add(post);
+      fenceEntries.push({ px: x, py: fy, pz: z, rotY: 0, postX: x - 4, postZ: z });
     }
   }
   for (let z = -142; z <= 142; z += 8) {
     for (const x of [-152, 152]) {
       const fy = terrain.getHeightAt(x, z);
-      const panel = new THREE.Mesh(panelGeo, mats.concreteDark);
-      panel.rotation.y = Math.PI / 2;
-      panel.position.set(x, fy + 1.2, z);
-      group.add(panel);
-      const post = new THREE.Mesh(postGeo, mats.concrete);
-      post.position.set(x, fy + 1.5, z - 4);
-      group.add(post);
+      fenceEntries.push({ px: x, py: fy, pz: z, rotY: Math.PI / 2, postX: x, postZ: z - 4 });
     }
   }
+  const panelInst = new THREE.InstancedMesh(panelGeo, mats.concreteDark, fenceEntries.length);
+  const postInst = new THREE.InstancedMesh(postGeo, mats.concrete, fenceEntries.length);
+  for (let i = 0; i < fenceEntries.length; i++) {
+    const f = fenceEntries[i];
+    instDummy.scale.set(1, 1, 1);
+    instDummy.position.set(f.px, f.py + 1.2, f.pz);
+    instDummy.rotation.set(0, f.rotY, 0);
+    instDummy.updateMatrix();
+    panelInst.setMatrixAt(i, instDummy.matrix);
+
+    instDummy.position.set(f.postX, f.py + 1.5, f.postZ);
+    instDummy.rotation.set(0, 0, 0);
+    instDummy.updateMatrix();
+    postInst.setMatrixAt(i, instDummy.matrix);
+  }
+  panelInst.computeBoundingSphere();
+  postInst.computeBoundingSphere();
+  group.add(panelInst, postInst);
 
   // 8. Instanced Red Forest Dead Pines & Pripyat Boulders outside the expanded Sector 4 fence
   const treeCount = 190;
@@ -1206,6 +1229,22 @@ export function buildReworkedFacilityArchitecture(
   }
   rocks.computeBoundingSphere();
   group.add(rocks);
+
+  // Collapse ~940 static meshes (15 buildings, Reactor 4, Turbine Halls, Watchtowers, Pipe Gantries)
+  // into ~14 material-grouped static draw calls while leaving dynamic interactive door pivots untouched
+  const dynamicDoorRoots = new Set<THREE.Object3D>();
+  const dynamicDoorObjects = new Set<THREE.Object3D>();
+  for (const door of doors) {
+    dynamicDoorRoots.add(door.pivot);
+    door.pivot.traverse((child) => dynamicDoorObjects.add(child));
+  }
+  mergeStaticMeshesByMaterial(group, dynamicDoorRoots);
+
+  group.updateMatrixWorld(true);
+  group.traverse((obj) => {
+    if (dynamicDoorObjects.has(obj)) return;
+    obj.matrixAutoUpdate = false;
+  });
 
   return { group, colliders, doors, interiorAnchors, aiAvoidanceZones, ashObstacles };
 }

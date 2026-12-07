@@ -2,6 +2,96 @@ import * as THREE from 'three';
 import type { ToolId } from '../types';
 import type { MaterialLibrary } from './textures';
 import { addContactShadow } from './models';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
+
+interface SharedInteractableMaterials {
+  oliveSteel: THREE.MeshStandardMaterial;
+  chainMat: THREE.MeshStandardMaterial;
+  brassMat: THREE.MeshStandardMaterial;
+  copperMat: THREE.MeshStandardMaterial;
+  fuelMat: THREE.MeshStandardMaterial;
+  pcbMat: THREE.MeshStandardMaterial;
+  bearingMat: THREE.MeshStandardMaterial;
+  medCaseMat: THREE.MeshStandardMaterial;
+  vaultSteel: THREE.MeshStandardMaterial;
+  chromeMat: THREE.MeshStandardMaterial;
+  glowCoreMat: THREE.MeshStandardMaterial;
+  iodineMat: THREE.MeshStandardMaterial;
+  drumMat: THREE.MeshStandardMaterial;
+  woodMat: THREE.MeshStandardMaterial;
+}
+
+const sharedMatCache = new WeakMap<MaterialLibrary, SharedInteractableMaterials>();
+
+function getSharedInteractableMaterials(mats: MaterialLibrary): SharedInteractableMaterials {
+  const existing = sharedMatCache.get(mats);
+  if (existing) return existing;
+  const created: SharedInteractableMaterials = {
+    oliveSteel: new THREE.MeshStandardMaterial({
+      color: 0x3b4437,
+      roughness: 0.68,
+      metalness: 0.45,
+      bumpMap: mats.bumpMap,
+      bumpScale: 0.025,
+    }),
+    chainMat: new THREE.MeshStandardMaterial({ color: 0x202326, roughness: 0.45, metalness: 0.82 }),
+    brassMat: new THREE.MeshStandardMaterial({
+      color: 0xd49b2a,
+      emissive: 0x7c530c,
+      emissiveIntensity: 0.55,
+      roughness: 0.32,
+      metalness: 0.85,
+    }),
+    copperMat: new THREE.MeshStandardMaterial({ color: 0xc2713a, roughness: 0.34, metalness: 0.8 }),
+    fuelMat: new THREE.MeshStandardMaterial({ color: 0x3b6640, roughness: 0.45, metalness: 0.48 }),
+    pcbMat: new THREE.MeshStandardMaterial({
+      color: 0x266b41,
+      emissive: 0x0f3b21,
+      emissiveIntensity: 0.45,
+      roughness: 0.38,
+      metalness: 0.35,
+    }),
+    bearingMat: new THREE.MeshStandardMaterial({ color: 0xaab4bc, roughness: 0.24, metalness: 0.9 }),
+    medCaseMat: new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.45, metalness: 0.15 }),
+    vaultSteel: new THREE.MeshStandardMaterial({
+      color: 0x262c30,
+      roughness: 0.48,
+      metalness: 0.78,
+      bumpMap: mats.bumpMap,
+      bumpScale: 0.02,
+    }),
+    chromeMat: new THREE.MeshStandardMaterial({ color: 0xb9c2c7, roughness: 0.22, metalness: 0.92 }),
+    glowCoreMat: new THREE.MeshStandardMaterial({
+      color: 0x3ec2e0,
+      emissive: 0x1c94b0,
+      emissiveIntensity: 0.9,
+      roughness: 0.28,
+      metalness: 0.6,
+    }),
+    iodineMat: new THREE.MeshStandardMaterial({
+      color: 0x52d68a,
+      emissive: 0x1e9453,
+      emissiveIntensity: 1.1,
+      roughness: 0.25,
+    }),
+    drumMat: new THREE.MeshStandardMaterial({
+      color: 0x733a27,
+      roughness: 0.62,
+      metalness: 0.48,
+      bumpMap: mats.bumpMap,
+      bumpScale: 0.02,
+    }),
+    woodMat: new THREE.MeshStandardMaterial({
+      color: 0x69543c,
+      roughness: 0.86,
+      metalness: 0.08,
+      bumpMap: mats.bumpMap,
+      bumpScale: 0.03,
+    }),
+  };
+  sharedMatCache.set(mats, created);
+  return created;
+}
 
 export interface ChainedBoxVisual {
   group: THREE.Group;
@@ -20,35 +110,16 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   const group = new THREE.Group();
   addContactShadow(group, mats, 1.0);
 
-  const oliveSteel = new THREE.MeshStandardMaterial({
-    color: 0x3b4437,
-    roughness: 0.68,
-    metalness: 0.45,
-    bumpMap: mats.bumpMap,
-    bumpScale: 0.025,
-  });
-  const chainMat = new THREE.MeshStandardMaterial({
-    color: 0x202326,
-    roughness: 0.45,
-    metalness: 0.82,
-  });
-  const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xd49b2a,
-    emissive: 0x7c530c,
-    emissiveIntensity: 0.55,
-    roughness: 0.32,
-    metalness: 0.85,
-  });
+  const sm = getSharedInteractableMaterials(mats);
+  const { oliveSteel, chainMat, brassMat } = sm;
 
   // Hollow-rimmed box walls so interior salvage is visible when lid opens
   const floor = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.12, 0.82), oliveSteel);
   floor.position.y = 0.06;
   const backW = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.62, 0.08), oliveSteel);
   backW.position.set(0, 0.4, -0.37);
-  backW.castShadow = true;
   const frontW = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.62, 0.08), oliveSteel);
   frontW.position.set(0, 0.4, 0.37);
-  frontW.castShadow = true;
   const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.62, 0.7), oliveSteel);
   leftW.position.set(-0.57, 0.4, 0);
   const rightW = leftW.clone();
@@ -69,17 +140,7 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
 
   // Interior spares & survival items visibly packed inside the chained supply box
   const lootInteriorGroup = new THREE.Group();
-  const copperMat = new THREE.MeshStandardMaterial({ color: 0xc2713a, roughness: 0.34, metalness: 0.8 });
-  const fuelMat = new THREE.MeshStandardMaterial({ color: 0x3b6640, roughness: 0.45, metalness: 0.48 });
-  const pcbMat = new THREE.MeshStandardMaterial({
-    color: 0x266b41,
-    emissive: 0x0f3b21,
-    emissiveIntensity: 0.45,
-    roughness: 0.38,
-    metalness: 0.35,
-  });
-  const bearingMat = new THREE.MeshStandardMaterial({ color: 0xaab4bc, roughness: 0.24, metalness: 0.9 });
-  const medCaseMat = new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.45, metalness: 0.15 });
+  const { copperMat, fuelMat, pcbMat, bearingMat, medCaseMat } = sm;
 
   // Copper wire spool
   const wireSpool = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.22, 12), copperMat);
@@ -101,6 +162,7 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   medCross.position.set(-0.32, 0.28, 0.17);
 
   lootInteriorGroup.add(wireSpool, fuelCan, bearing, pcb, medPouch, medCross);
+  lootInteriorGroup.visible = false;
   group.add(lootInteriorGroup);
 
   // Hinged Lid Pivot (rotates back smoothly when unlocked)
@@ -108,7 +170,6 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   lidPivot.position.set(0, 0.72, -0.41);
   const lidPlate = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.14, 0.88), mats.darkSteel);
   lidPlate.position.set(0, 0.07, 0.41);
-  lidPlate.castShadow = true;
   const lidHandle = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.08), mats.rustMetal);
   lidHandle.position.set(0, 0.16, 0.72);
   lidPivot.add(lidPlate, lidHandle);
@@ -148,6 +209,9 @@ export function buildChainedSupplyBox(mats: MaterialLibrary, id: string): Chaine
   hitProxy.userData = { interactId: id, kind: 'locked_box' };
   group.add(hitProxy);
 
+  mergeStaticMeshesByMaterial(lockGroup);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([lidPivot, lockGroup, lootInteriorGroup, hitProxy]));
+
   return { group, lidPivot, lockGroup, lootInteriorGroup, indicatorMat, hitProxy };
 }
 
@@ -168,18 +232,8 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   const group = new THREE.Group();
   addContactShadow(group, mats, 1.05);
 
-  const vaultSteel = new THREE.MeshStandardMaterial({
-    color: 0x262c30,
-    roughness: 0.48,
-    metalness: 0.78,
-    bumpMap: mats.bumpMap,
-    bumpScale: 0.02,
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xb9c2c7,
-    roughness: 0.22,
-    metalness: 0.92,
-  });
+  const sm = getSharedInteractableMaterials(mats);
+  const { vaultSteel, chromeMat } = sm;
 
   // Heavy concrete base plinth
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.14, 1.08), mats.concreteDark);
@@ -191,13 +245,10 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   bottom.position.set(0, 0.19, 0);
   const top = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.02), vaultSteel);
   top.position.set(0, 1.46, 0);
-  top.castShadow = true;
   const back = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.32, 0.12), vaultSteel);
   back.position.set(0, 0.82, -0.44);
-  back.castShadow = true;
   const left = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.32, 1.0), vaultSteel);
   left.position.set(-0.52, 0.82, 0);
-  left.castShadow = true;
   const right = left.clone();
   right.position.x = 0.52;
   const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.76), mats.darkSteel);
@@ -206,27 +257,7 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
 
   // Rare high-value vehicle spares & survival items visibly racked on upper & lower vault shelves
   const lootInteriorGroup = new THREE.Group();
-  const glowCoreMat = new THREE.MeshStandardMaterial({
-    color: 0x3ec2e0,
-    emissive: 0x1c94b0,
-    emissiveIntensity: 0.9,
-    roughness: 0.28,
-    metalness: 0.6,
-  });
-  const pcbMat = new THREE.MeshStandardMaterial({
-    color: 0x267346,
-    emissive: 0x104024,
-    emissiveIntensity: 0.55,
-    roughness: 0.35,
-    metalness: 0.4,
-  });
-  const iodineMat = new THREE.MeshStandardMaterial({
-    color: 0x52d68a,
-    emissive: 0x1e9453,
-    emissiveIntensity: 1.1,
-    roughness: 0.25,
-  });
-  const medWhite = new THREE.MeshStandardMaterial({ color: 0xd9ddd6, roughness: 0.48, metalness: 0.15 });
+  const { glowCoreMat, pcbMat, iodineMat, medCaseMat: medWhite } = sm;
 
   // Upper shelf: Industrial battery pack, chrome turbine bearing, and stacked PCBs
   const batteryPack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.3), glowCoreMat);
@@ -253,6 +284,7 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   }
 
   lootInteriorGroup.add(batteryPack, safeBearing, safePcb, leadStack, medBox, medCrossA, medCrossB);
+  lootInteriorGroup.visible = false;
   group.add(lootInteriorGroup);
 
   // Hinged Armored Vault Door Pivot on front-left edge
@@ -261,7 +293,6 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
 
   const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.24, 0.14), vaultSteel);
   doorSlab.position.set(0.51, 0, 0);
-  doorSlab.castShadow = true;
   doorPivot.add(doorSlab);
 
   // External hinge barrels on left edge
@@ -322,6 +353,11 @@ export function buildArmoredVaultSafe(mats: MaterialLibrary, id: string): Armore
   hitProxy.position.y = 0.85;
   hitProxy.userData = { interactId: id, kind: 'locked_safe' };
   group.add(hitProxy);
+
+  mergeStaticMeshesByMaterial(wheelMesh);
+  mergeStaticMeshesByMaterial(doorPivot, new Set<THREE.Object3D>([wheelMesh]));
+  mergeStaticMeshesByMaterial(lootInteriorGroup);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([doorPivot, lootInteriorGroup, hitProxy]));
 
   return { group, doorPivot, wheelMesh, lootInteriorGroup, indicatorMat, hitProxy };
 }
@@ -394,6 +430,7 @@ export function buildCraftingWorkbench(mats: MaterialLibrary): CraftingWorkbench
   hitProxy.position.set(0, 0.45, 0.08);
   hitProxy.userData = { interactId: 'crafting_workshop_bench', kind: 'crafting_workshop' };
   group.add(hitProxy);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([hitProxy]));
 
   return { group, hitProxy, beaconMat };
 }
@@ -454,7 +491,6 @@ export function buildToolPickup(mats: MaterialLibrary, id: string, toolId: ToolI
 
     const unit = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.26), bodyMat);
     unit.position.set(-0.12, 0.18, 0);
-    unit.castShadow = true;
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.04, 0.04), mats.darkSteel);
     handle.position.set(-0.12, 0.35, 0);
     const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.32, 10), mats.darkSteel);
@@ -477,6 +513,7 @@ export function buildToolPickup(mats: MaterialLibrary, id: string, toolId: ToolI
   hitProxy.position.y = 0.26;
   hitProxy.userData = { interactId: id, kind: 'tool_pickup', toolId };
   group.add(hitProxy);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([hitProxy]));
 
   return { group, hitProxy, glowMat };
 }
@@ -545,6 +582,7 @@ export function buildIndoorItemPickup(
   hitProxy.position.y = 0.22;
   hitProxy.userData = { interactId: id, kind: 'indoor_item' };
   group.add(hitProxy);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([hitProxy]));
 
   return { group, hitProxy, indicatorMat };
 }
@@ -558,30 +596,23 @@ export function buildDynamicPhysicsProp(
 ): THREE.Group {
   const group = new THREE.Group();
 
+  const sm = getSharedInteractableMaterials(mats);
+
   if (kind === 'barrel') {
-    const drumMat = new THREE.MeshStandardMaterial({
-      color: 0x733a27,
-      roughness: 0.62,
-      metalness: 0.48,
-      bumpMap: mats.bumpMap,
-      bumpScale: 0.02,
-    });
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.96, 14), drumMat);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.96, 12), sm.drumMat);
     drum.position.y = 0.48;
-    drum.castShadow = true;
     drum.receiveShadow = true;
-    const bandTop = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.025, 6, 16), mats.darkSteel);
+    const bandTop = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.025, 6, 14), mats.darkSteel);
     bandTop.rotation.x = Math.PI / 2;
     bandTop.position.y = 0.74;
     const bandBot = bandTop.clone();
     bandBot.position.y = 0.24;
-    const hazard = new THREE.Mesh(new THREE.CylinderGeometry(0.346, 0.346, 0.16, 14), mats.hazardStripe);
+    const hazard = new THREE.Mesh(new THREE.CylinderGeometry(0.346, 0.346, 0.16, 12), mats.hazardStripe);
     hazard.position.y = 0.48;
     group.add(drum, bandTop, bandBot, hazard);
   } else if (kind === 'rubble') {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 0.56), mats.concreteDark);
     slab.position.y = 0.22;
-    slab.castShadow = true;
     slab.receiveShadow = true;
     const chunk = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.38), mats.concrete);
     chunk.position.set(0.06, 0.48, -0.04);
@@ -594,16 +625,8 @@ export function buildDynamicPhysicsProp(
     rebar2.position.set(-0.08, 0.3, -0.14);
     group.add(slab, chunk, rebar1, rebar2);
   } else {
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: 0x69543c,
-      roughness: 0.86,
-      metalness: 0.08,
-      bumpMap: mats.bumpMap,
-      bumpScale: 0.03,
-    });
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.78, 0.78), woodMat);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.78, 0.78), sm.woodMat);
     core.position.y = 0.39;
-    core.castShadow = true;
     core.receiveShadow = true;
     const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.09, 0.84), mats.darkSteel);
     frameTop.position.y = 0.76;
@@ -614,5 +637,6 @@ export function buildDynamicPhysicsProp(
     group.add(core, frameTop, frameBot, diag);
   }
 
+  mergeStaticMeshesByMaterial(group);
   return group;
 }

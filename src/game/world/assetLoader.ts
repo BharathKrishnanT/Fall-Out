@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Terrain3DStorage } from './terrain3d';
 import type { InteriorPlacementAnchor } from './buildings';
 import type { PhysicsObstacle } from './physicsAndAi';
@@ -73,7 +73,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc8c2b8,
     roughnessBoost: 0.04,
     envIntensity: 1.05,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.34, 0.48, 0.34],
   },
   barrel_03: {
@@ -84,7 +84,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc6bcb0,
     roughnessBoost: 0.06,
     envIntensity: 1.0,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.35, 0.49, 0.35],
   },
   ammo_box: {
@@ -95,7 +95,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xcfd4c8,
     roughnessBoost: 0.05,
     envIntensity: 1.0,
-    castShadow: true,
+    castShadow: false,
   },
   caged_hanging_light: {
     id: 'caged_hanging_light',
@@ -148,7 +148,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc8c0b6,
     roughnessBoost: 0.04,
     envIntensity: 1.0,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.42, 0.74, 0.42],
   },
   lantern_01: {
@@ -189,7 +189,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc2c7c0,
     roughnessBoost: 0.06,
     envIntensity: 0.92,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.44, 0.69, 0.34],
   },
   cement_bag: {
@@ -200,7 +200,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc7c3b8,
     roughnessBoost: 0.14,
     envIntensity: 0.78,
-    castShadow: true,
+    castShadow: false,
   },
   old_drill_press: {
     id: 'old_drill_press',
@@ -210,7 +210,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc4cbc6,
     roughnessBoost: 0.05,
     envIntensity: 1.02,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.36, 0.86, 0.36],
   },
   bench_vice_01: {
@@ -231,7 +231,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc2b8b2,
     roughnessBoost: 0.06,
     envIntensity: 1.0,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.46, 0.56, 0.32],
   },
   metal_toolbox: {
@@ -262,7 +262,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xbfc7b6,
     roughnessBoost: 0.06,
     envIntensity: 0.96,
-    castShadow: true,
+    castShadow: false,
   },
   medical_box: {
     id: 'medical_box',
@@ -282,7 +282,7 @@ export const IMPORTED_ASSET_MANIFEST: Record<ImportedAssetId, ImportedAssetSpec>
     tintHex: 0xc2bea8,
     roughnessBoost: 0.1,
     envIntensity: 0.85,
-    castShadow: true,
+    castShadow: false,
     colliderHalfExtents: [0.56, 0.31, 0.38],
   },
 };
@@ -622,9 +622,10 @@ export class ImportedAssetManager {
       const tint = new THREE.Color(spec.tintHex);
 
       root.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        obj.castShadow = !this.isSoftwareGl && spec.castShadow;
-        obj.receiveShadow = true;
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const meshObj = obj as THREE.Mesh;
+        meshObj.castShadow = !this.isSoftwareGl && spec.castShadow;
+        meshObj.receiveShadow = true;
 
         const processMat = (mat: THREE.Material): THREE.Material => {
           if (mat instanceof THREE.MeshStandardMaterial) {
@@ -657,10 +658,10 @@ export class ImportedAssetManager {
           return mat;
         };
 
-        if (Array.isArray(obj.material)) {
-          obj.material = obj.material.map(processMat);
-        } else if (obj.material) {
-          obj.material = processMat(obj.material);
+        if (Array.isArray(meshObj.material)) {
+          meshObj.material = meshObj.material.map(processMat);
+        } else if (meshObj.material) {
+          meshObj.material = processMat(meshObj.material);
         }
       });
 
@@ -691,27 +692,92 @@ export class ImportedAssetManager {
     await Promise.all(uniqueIds.map((id) => this.loadTemplate(id, maxAniso)));
     if (this.disposed) return 0;
 
-    let mounted = 0;
+    // Group placements by assetId and render each photogrammetry asset via GPU InstancedMesh
+    // (collapses ~130+ multi-mesh props from ~320 draw calls down to ~25-35 instanced draws)
+    const grouped = new Map<ImportedAssetId, AssetPlacement[]>();
     for (const p of placements) {
-      const tpl = this.templates.get(p.assetId);
-      if (!tpl) continue;
-      const spec = IMPORTED_ASSET_MANIFEST[p.assetId];
-      const scale = computeNormalizedScale(tpl.height, spec.targetHeight, p.scaleMultiplier ?? 1);
-      const yOffset = computePivotYOffset(tpl.minY, tpl.maxY, scale, p.hangFromTop);
-
-      const wrapper = new THREE.Group();
-      const clone = tpl.scene.clone(true);
-      clone.scale.setScalar(scale);
-      clone.position.set(-tpl.centerX * scale, yOffset, -tpl.centerZ * scale);
-      wrapper.add(clone);
-
-      const groundY = p.y !== undefined ? p.y : terrain.getHeightAt(p.x, p.z);
-      wrapper.position.set(p.x, groundY, p.z);
-      wrapper.rotation.y = p.rotY;
-      this.spawnedGroup.add(wrapper);
-      mounted++;
+      const bucket = grouped.get(p.assetId);
+      if (bucket) bucket.push(p);
+      else grouped.set(p.assetId, [p]);
     }
 
+    const wrapperMat = new THREE.Matrix4();
+    const wrapperPos = new THREE.Vector3();
+    const wrapperQuat = new THREE.Quaternion();
+    const wrapperScale = new THREE.Vector3(1, 1, 1);
+    const cloneMat = new THREE.Matrix4();
+    const clonePos = new THREE.Vector3();
+    const cloneQuat = new THREE.Quaternion();
+    const cloneScale = new THREE.Vector3();
+    const placementRootMat = new THREE.Matrix4();
+    const finalMat = new THREE.Matrix4();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    let mounted = 0;
+    for (const [assetId, bucket] of grouped.entries()) {
+      const tpl = this.templates.get(assetId);
+      if (!tpl || bucket.length === 0) continue;
+      const spec = IMPORTED_ASSET_MANIFEST[assetId];
+
+      tpl.scene.updateMatrixWorld(true);
+      const subMeshes: Array<{
+        geometry: THREE.BufferGeometry;
+        material: THREE.Material | THREE.Material[];
+        localMatrix: THREE.Matrix4;
+      }> = [];
+      tpl.scene.traverse((obj) => {
+        const meshObj = obj as THREE.Mesh;
+        if (meshObj.isMesh && meshObj.geometry && meshObj.material) {
+          subMeshes.push({
+            geometry: meshObj.geometry,
+            material: meshObj.material,
+            localMatrix: meshObj.matrixWorld.clone(),
+          });
+        }
+      });
+      if (subMeshes.length === 0) continue;
+
+      const instancedList = subMeshes.map((sub) => {
+        const inst = new THREE.InstancedMesh(sub.geometry, sub.material, bucket.length);
+        inst.castShadow = !this.isSoftwareGl && spec.castShadow;
+        inst.receiveShadow = true;
+        return inst;
+      });
+
+      for (let i = 0; i < bucket.length; i++) {
+        const p = bucket[i];
+        const scale = computeNormalizedScale(tpl.height, spec.targetHeight, p.scaleMultiplier ?? 1);
+        const yOffset = computePivotYOffset(tpl.minY, tpl.maxY, scale, p.hangFromTop);
+        const groundY = p.y !== undefined ? p.y : terrain.getHeightAt(p.x, p.z);
+
+        wrapperPos.set(p.x, groundY, p.z);
+        wrapperQuat.setFromAxisAngle(yAxis, p.rotY);
+        wrapperMat.compose(wrapperPos, wrapperQuat, wrapperScale);
+
+        clonePos.set(-tpl.centerX * scale, yOffset, -tpl.centerZ * scale);
+        cloneScale.set(scale, scale, scale);
+        cloneMat.compose(clonePos, cloneQuat, cloneScale);
+
+        placementRootMat.multiplyMatrices(wrapperMat, cloneMat);
+
+        for (let mIdx = 0; mIdx < subMeshes.length; mIdx++) {
+          finalMat.multiplyMatrices(placementRootMat, subMeshes[mIdx].localMatrix);
+          instancedList[mIdx].setMatrixAt(i, finalMat);
+        }
+        mounted++;
+      }
+
+      for (const inst of instancedList) {
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.matrixAutoUpdate = false;
+        inst.updateMatrix();
+        this.spawnedGroup.add(inst);
+      }
+    }
+
+    this.spawnedGroup.matrixAutoUpdate = false;
+    this.spawnedGroup.updateMatrix();
     return mounted;
   }
 
@@ -743,6 +809,11 @@ export class ImportedAssetManager {
       });
     };
 
+    this.spawnedGroup.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
+    });
     for (const tpl of this.templates.values()) {
       cleanupRoot(tpl.scene);
     }

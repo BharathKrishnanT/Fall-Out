@@ -27,6 +27,8 @@ export interface AshPhysicsState {
   time: number;
 }
 
+const nearbyObstaclesScratch: AshObstacleVolume[] = [];
+
 export function createAshPhysicsState(count: number, anchorX = 0, anchorZ = 24): AshPhysicsState {
   const positions = new Float32Array(count * 3);
   const velocities = new Float32Array(count * 3);
@@ -109,6 +111,16 @@ export function stepAshPhysics(
     vel[i3 + 2] = windZ * 0.65;
     settled[i] = 0;
   };
+
+  // Pre-filter obstacles once per frame to only those overlapping the 44m ash simulation bubble
+  nearbyObstaclesScratch.length = 0;
+  for (let o = 0; o < obstacles.length; o++) {
+    const obs = obstacles[o];
+    if (Math.abs(obs.x - anchorX) <= 44 + obs.hx && Math.abs(obs.z - anchorZ) <= 44 + obs.hz) {
+      nearbyObstaclesScratch.push(obs);
+    }
+  }
+  const activeObsCount = nearbyObstaclesScratch.length;
 
   for (let i = 0; i < state.count; i++) {
     const i3 = i * 3;
@@ -197,8 +209,8 @@ export function stepAshPhysics(
     pz += vz * clampedDt;
 
     // Building & structure collision: ash lands on roofs or deflects sideways off solid walls
-    for (let o = 0; o < obstacles.length; o++) {
-      const obs = obstacles[o];
+    for (let o = 0; o < activeObsCount; o++) {
+      const obs = nearbyObstaclesScratch[o];
       const dx = px - obs.x;
       const dy = py - obs.y;
       const dz = pz - obs.z;

@@ -1,4 +1,5 @@
 import type { EndingKind, WeatherType } from './types';
+import { perceptualGain } from './settings';
 
 export interface WorldSoundPos {
   x: number;
@@ -98,6 +99,8 @@ export class ChernobylAudioEngine {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private dryBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private ambienceBus: GainNode | null = null;
   private reverbSend: GainNode | null = null;
   private convolver: ConvolverNode | null = null;
 
@@ -113,6 +116,9 @@ export class ChernobylAudioEngine {
   private buffers = new Map<SfxKey, AudioBuffer>();
   private loadingStarted = false;
 
+  private masterVolumeSetting = 0.85;
+  private sfxVolumeSetting = 0.9;
+  private ambienceVolumeSetting = 0.85;
   private muted = false;
   private initialized = false;
   private disposed = false;
@@ -144,10 +150,16 @@ export class ChernobylAudioEngine {
       this.compressor.release.value = 0.22;
 
       this.masterGain = ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.62;
+      this.masterGain.gain.value = this.muted ? 0 : 0.72 * perceptualGain(this.masterVolumeSetting);
 
       this.dryBus = ctx.createGain();
       this.dryBus.gain.value = 0.94;
+
+      this.sfxBus = ctx.createGain();
+      this.sfxBus.gain.value = perceptualGain(this.sfxVolumeSetting);
+
+      this.ambienceBus = ctx.createGain();
+      this.ambienceBus.gain.value = perceptualGain(this.ambienceVolumeSetting);
 
       // Concrete bunker stereo impulse response for spatial reverb send
       this.convolver = ctx.createConvolver();
@@ -155,6 +167,8 @@ export class ChernobylAudioEngine {
       this.reverbSend = ctx.createGain();
       this.reverbSend.gain.value = 0.16;
 
+      this.sfxBus.connect(this.dryBus);
+      this.ambienceBus.connect(this.dryBus);
       this.dryBus.connect(this.compressor);
       this.reverbSend.connect(this.convolver);
       this.convolver.connect(this.compressor);
@@ -168,7 +182,7 @@ export class ChernobylAudioEngine {
       this.stormGain = ctx.createGain();
       this.stormGain.gain.value = 0.18;
       this.stormGain.connect(this.weatherIndoorFilter);
-      this.weatherIndoorFilter.connect(this.dryBus);
+      this.weatherIndoorFilter.connect(this.ambienceBus);
 
       // Tension filter bus for real horror_drone.mp3
       this.tensionFilter = ctx.createBiquadFilter();
@@ -177,7 +191,7 @@ export class ChernobylAudioEngine {
       this.droneGain = ctx.createGain();
       this.droneGain.gain.value = 0.12;
       this.tensionFilter.connect(this.droneGain);
-      this.droneGain.connect(this.dryBus);
+      this.droneGain.connect(this.ambienceBus);
       this.droneGain.connect(this.reverbSend);
 
       this.initialized = true;
@@ -301,10 +315,10 @@ export class ChernobylAudioEngine {
       node.connect(panner);
       tail = panner;
     }
-    tail.connect(this.dryBus);
+    tail.connect(this.sfxBus ?? this.dryBus);
     if (reverbAmount > 0.01) {
       const send = this.ctx.createGain();
-      send.gain.value = reverbAmount;
+      send.gain.value = reverbAmount * perceptualGain(this.sfxVolumeSetting);
       tail.connect(send);
       send.connect(this.reverbSend);
     }
@@ -347,10 +361,35 @@ export class ChernobylAudioEngine {
     }
   }
 
+  public setBusVolumes(master: number, sfx: number, ambience: number) {
+    this.masterVolumeSetting = Math.max(0, Math.min(1, master));
+    this.sfxVolumeSetting = Math.max(0, Math.min(1, sfx));
+    this.ambienceVolumeSetting = Math.max(0, Math.min(1, ambience));
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(
+        this.muted ? 0 : 0.72 * perceptualGain(this.masterVolumeSetting),
+        now,
+        0.04,
+      );
+    }
+    if (this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(perceptualGain(this.sfxVolumeSetting), now, 0.04);
+    }
+    if (this.ambienceBus) {
+      this.ambienceBus.gain.setTargetAtTime(perceptualGain(this.ambienceVolumeSetting), now, 0.06);
+    }
+  }
+
   public setMuted(muted: boolean) {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.62, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(
+        muted ? 0 : 0.72 * perceptualGain(this.masterVolumeSetting),
+        this.ctx.currentTime,
+        0.04,
+      );
     }
   }
 

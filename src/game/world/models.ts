@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { EscapeMode } from '../types';
 import type { MaterialLibrary } from './textures';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
 
 export interface VehicleModelSpec {
   url: string;
@@ -222,6 +223,7 @@ export function buildPowerBreaker(mats: MaterialLibrary, index: number): Breaker
   hitProxy.position.y = 1.45;
   hitProxy.userData = { interactId: `breaker_${index}`, kind: 'breaker', index };
   group.add(hitProxy);
+  mergeStaticMeshesByMaterial(group, new Set<THREE.Object3D>([lever, hitProxy]));
 
   return { group, lever, lampMat, hitProxy };
 }
@@ -927,7 +929,6 @@ export function buildLootCrate(
 
   const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 0.8), boxMat);
   base.position.y = 0.36;
-  base.castShadow = true;
   base.receiveShadow = true;
   group.add(base);
 
@@ -979,5 +980,6 @@ export function buildFloodlightPylon(mats: MaterialLibrary): { group: THREE.Grou
   const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.32), bulbMat);
   bulb.position.set(1.35, 8.91, 0);
   group.add(base, pole, arm, housing, bulb);
+  mergeStaticMeshesByMaterial(group);
   return { group, bulbMat };
 }

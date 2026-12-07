@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { WeatherType } from '../types';
 
 export interface WeatherAtmospherePalette {
@@ -457,6 +457,7 @@ export interface ChernobylPostPipeline {
   composer: EffectComposer;
   bloomPass: UnrealBloomPass;
   gradePass: ShaderPass;
+  setBloomEnabled: (enabled: boolean) => void;
   resize: (width: number, height: number) => void;
   update: (elapsed: number, tension01: number, radiation01: number) => void;
   render: () => void;
@@ -471,6 +472,8 @@ export function createChernobylPostProcessing(
   height: number,
 ): ChernobylPostPipeline {
   const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(renderer.getPixelRatio(), 1.25));
+  composer.setSize(width, height);
   composer.addPass(new RenderPass(scene, camera));
 
   const bloomPass = new UnrealBloomPass(
@@ -491,7 +494,11 @@ export function createChernobylPostProcessing(
     composer,
     bloomPass,
     gradePass,
+    setBloomEnabled: (enabled) => {
+      bloomPass.enabled = enabled;
+    },
     resize: (w, h) => {
+      composer.setPixelRatio(Math.min(renderer.getPixelRatio(), 1.25));
       composer.setSize(w, h);
       bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
     },

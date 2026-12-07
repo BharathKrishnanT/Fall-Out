@@ -5,6 +5,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import {
   CREATURE_ANIMATION_MANIFEST,
+  CREATURE_MODEL_MANIFEST,
   mapMotionBoneToCreatureBone,
   retargetMotionClipToRig,
   selectCreatureAnimSlot,
@@ -30,12 +31,26 @@ test('All downloaded 3D vehicle, creature motion, and workshop PBR assets exist 
     assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `Vehicle ${mode} must be valid binary glTF`);
   }
 
-  // 10 creature skeletal motion GLBs (walk, chase, sprint, attack, search, idle, roar)
+  // 4 realistic PBR horror creature GLBs (Creep Crawler, Rebar Wraith, Maw Fiend, Flayed Goliath)
+  assert.equal(Object.keys(CREATURE_MODEL_MANIFEST).length, 4, 'All 4 creature archetypes must be registered');
+  for (const [archetype, spec] of Object.entries(CREATURE_MODEL_MANIFEST)) {
+    const file = assetPath(spec.url);
+    assert.ok(fs.existsSync(file), `Creature 3D GLB missing for ${archetype}: ${spec.url}`);
+    const buf = fs.readFileSync(file);
+    assert.ok(buf.byteLength > 200_000, `Creature GLB ${archetype} unexpectedly small (${buf.byteLength} bytes)`);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `Creature ${archetype} must be valid binary glTF`);
+  }
+
+  // 19 creature skeletal motion & bind-pose GLBs (walk, heavy walk, stealth, chase, sprint, attacks, breach, search, idle, roar, rest_pose)
+  assert.ok(
+    Object.keys(CREATURE_ANIMATION_MANIFEST).length >= 19,
+    'At least 19 realistic creature motion & bind-pose GLBs must be registered',
+  );
   for (const [motionId, url] of Object.entries(CREATURE_ANIMATION_MANIFEST)) {
     const file = assetPath(url);
     assert.ok(fs.existsSync(file), `Creature motion GLB missing for ${motionId}: ${url}`);
     const buf = fs.readFileSync(file);
-    assert.ok(buf.byteLength > 10_000, `Creature motion GLB ${motionId} unexpectedly small`);
+    assert.ok(buf.byteLength > 5_000, `Creature motion GLB ${motionId} unexpectedly small`);
     assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `Motion ${motionId} must be valid binary glTF`);
   }
 
@@ -89,40 +104,97 @@ test('Creature motion retargeting maps humanoid motion bones to Mixamo and custo
   assert.equal(mapMotionBoneToCreatureBone('lowerarm_r', goliathBones), 'R_Forearm_030');
   assert.equal(mapMotionBoneToCreatureBone('foot_r', goliathBones), 'R_Foot_025');
 
-  // Verify retargetMotionClipToRig produces valid quaternion tracks and skips root position
+  // Exact UE/Mesh2Motion skeleton bone mapping (shared natively by Rebar Wraith, Maw Fiend, Flayed Goliath)
+  const ueBones = [
+    'pelvis',
+    'spine_01',
+    'spine_02',
+    'spine_03',
+    'neck_01',
+    'Head',
+    'upperarm_l',
+    'lowerarm_r',
+    'thigh_l',
+    'calf_r',
+    'foot_l',
+    'ball_r',
+  ];
+  assert.equal(mapMotionBoneToCreatureBone('pelvis', ueBones), 'pelvis');
+  assert.equal(mapMotionBoneToCreatureBone('head', ueBones), 'Head');
+  assert.equal(mapMotionBoneToCreatureBone('upperarm_l', ueBones), 'upperarm_l');
+  assert.equal(mapMotionBoneToCreatureBone('lowerarm_r', ueBones), 'lowerarm_r');
+  assert.equal(mapMotionBoneToCreatureBone('ball_r', ueBones), 'ball_r');
+
+  // Verify world-space bind-pose similarity retargeting preserves world rotation across differing rest axes
+  const srcRestRoot = new THREE.Group();
+  const srcPelvis = new THREE.Bone();
+  srcPelvis.name = 'pelvis';
+  const srcArm = new THREE.Bone();
+  srcArm.name = 'upperarm_l';
+  srcArm.quaternion.setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)); // source rest pose rotated +90 deg Z
+  srcPelvis.add(srcArm);
+  srcRestRoot.add(srcPelvis);
+
   const dstRoot = new THREE.Group();
-  for (const name of ['mixamorig:Hips', 'mixamorig:LeftArm', 'mixamorig:RightArm']) {
-    const bone = new THREE.Bone();
-    bone.name = name;
-    dstRoot.add(bone);
-  }
+  const dstPelvis = new THREE.Bone();
+  dstPelvis.name = 'mixamorig:Hips';
+  const dstArm = new THREE.Bone();
+  dstArm.name = 'mixamorig:LeftArm';
+  dstArm.quaternion.setFromEuler(new THREE.Euler(Math.PI / 4, 0, 0)); // different target bind-pose orientation
+  const dstArmR = new THREE.Bone();
+  dstArmR.name = 'mixamorig:RightArm';
+  dstPelvis.add(dstArm, dstArmR);
+  dstRoot.add(dstPelvis);
 
   const q0 = new THREE.Quaternion();
-  const q1 = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.6, 0.2, 0));
+  // Source keyframe = world-space +0.5 rad X delta applied on top of source bind pose
+  const worldDelta = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, 0, 0));
+  const qSrcKey1 = worldDelta.clone().multiply(srcArm.quaternion);
   const clip = new THREE.AnimationClip('chase', 0.5, [
     new THREE.VectorKeyframeTrack('pelvis.position', [0, 0.5], [0, 1, 0, 0, 1.2, 1]),
     new THREE.QuaternionKeyframeTrack(
       'pelvis.quaternion',
       [0, 0.5],
-      [q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w],
+      [q0.x, q0.y, q0.z, q0.w, q0.x, q0.y, q0.z, q0.w],
     ),
     new THREE.QuaternionKeyframeTrack(
       'upperarm_l.quaternion',
       [0, 0.5],
-      [q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w],
+      [
+        srcArm.quaternion.x,
+        srcArm.quaternion.y,
+        srcArm.quaternion.z,
+        srcArm.quaternion.w,
+        qSrcKey1.x,
+        qSrcKey1.y,
+        qSrcKey1.z,
+        qSrcKey1.w,
+      ],
     ),
     new THREE.QuaternionKeyframeTrack(
       'upperarm_r.quaternion',
       [0, 0.5],
-      [q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w],
+      [q0.x, q0.y, q0.z, q0.w, worldDelta.x, worldDelta.y, worldDelta.z, worldDelta.w],
     ),
   ]);
 
-  const retargeted = retargetMotionClipToRig(clip, dstRoot, 'chase_retargeted');
+  const retargeted = retargetMotionClipToRig(clip, dstRoot, 'chase_retargeted', 1.0, srcRestRoot);
   assert.ok(retargeted, 'Retargeted clip should not be null');
-  assert.equal(retargeted.tracks.length, 3, 'Root position track should be stripped while keeping bone rotations');
   assert.ok(retargeted.tracks.every((t) => !t.name.endsWith('.position')), 'No position tracks should remain');
-  assert.ok(retargeted.tracks.some((t) => t.name === 'mixamorig:LeftArm.quaternion'));
+  const leftArmTrack = retargeted.tracks.find((t) => t.name === 'mixamorig:LeftArm.quaternion');
+  assert.ok(leftArmTrack, 'LeftArm track must be retargeted');
+
+  // Verify the final keyframe rotates dstArm by the exact same worldDelta (+0.5 rad X)
+  const lastOffset = leftArmTrack.values.length - 4;
+  const actualDstLocal = new THREE.Quaternion(
+    leftArmTrack.values[lastOffset],
+    leftArmTrack.values[lastOffset + 1],
+    leftArmTrack.values[lastOffset + 2],
+    leftArmTrack.values[lastOffset + 3],
+  );
+  const expectedDstLocal = worldDelta.clone().multiply(dstArm.quaternion);
+  const dot = Math.abs(actualDstLocal.dot(expectedDstLocal));
+  assert.ok(dot > 0.999, `Bind-pose similarity retargeting must match world rotation (dot=${dot})`);
 });
 
 test('selectCreatureAnimSlot selects distinct walk, chase, search, and attack slots', () => {

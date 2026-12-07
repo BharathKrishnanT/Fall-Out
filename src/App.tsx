@@ -18,6 +18,23 @@ import {
 } from './game/rules';
 import { ChernobylEngine } from './game/world/ChernobylEngine';
 import { ProximityVoiceManager } from './game/voice';
+import {
+  loadUserSettings,
+  saveUserSettings,
+  type UserSettings,
+} from './game/settings';
+import {
+  loadCareerProfile,
+  recordRunOutcome,
+  saveCareerProfile,
+  type CareerProfile,
+} from './game/saveSystem';
+import {
+  evaluateMobilePrompt,
+  readBrowserMobileEnv,
+  requestMobileFullscreenLandscape,
+  type MobileEnvSnapshot,
+} from './game/mobilePolicy';
 import { TitleScreen } from './components/TitleScreen';
 import { IntroCutscene } from './components/IntroCutscene';
 import { GameHud } from './components/GameHud';
@@ -26,6 +43,9 @@ import { MultiplayerModal } from './components/MultiplayerModal';
 import { GenieReconModal } from './components/GenieReconModal';
 import { FinalCutsceneOverlay } from './components/FinalCutsceneOverlay';
 import { PauseAndOutcomeModals } from './components/PauseAndOutcomeModals';
+import { SettingsModal } from './components/SettingsModal';
+import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
+import { MobileTouchControls } from './components/MobileTouchControls';
 
 const INITIAL_HUD: GameHudSnapshot = {
   phase: 'title',
@@ -78,12 +98,24 @@ export default function App() {
   const voiceRef = useRef<ProximityVoiceManager>(new ProximityVoiceManager());
 
   const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
-  const [playMode, setPlayMode] = useState<PlayMode>('bots');
-  const [escapeMode, setEscapeMode] = useState<EscapeMode>('truck');
+  const [userSettings, setUserSettings] = useState<UserSettings>(() => loadUserSettings());
+  const [career, setCareer] = useState<CareerProfile>(() => loadCareerProfile());
+  const [isNewRecord, setIsNewRecord] = useState(false);
+  const [playMode, setPlayMode] = useState<PlayMode>(() => loadCareerProfile().lastPlayMode);
+  const [escapeMode, setEscapeMode] = useState<EscapeMode>(() => loadCareerProfile().lastEscapeMode);
   const [fillWithBots, setFillWithBots] = useState(true);
   const [craftingOpen, setCraftingOpen] = useState(false);
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [genieOpen, setGenieOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [webglContextLost, setWebglContextLost] = useState(false);
+  const [mobilePromptDismissed, setMobilePromptDismissed] = useState(false);
+  const [mobileEnv, setMobileEnv] = useState<MobileEnvSnapshot>(() => {
+    const autostart =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1';
+    return readBrowserMobileEnv(false, autostart);
+  });
   const [muted, setMuted] = useState(false);
   const [micActive, setMicActive] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -94,9 +126,111 @@ export default function App() {
   const playerPosRef = useRef({ x: 0, z: 26, yaw: 0 });
   const roomPlayersRef = useRef<Array<{ id: string; name: string }>>([]);
   const roomCodeRef = useRef<string | null>(null);
-  const playModeRef = useRef<PlayMode>('bots');
-  const escapeModeRef = useRef<EscapeMode>('truck');
+  const playModeRef = useRef<PlayMode>(playMode);
+  const escapeModeRef = useRef<EscapeMode>(escapeMode);
   const fillWithBotsRef = useRef(true);
+  const userSettingsRef = useRef<UserSettings>(userSettings);
+  const lastRecordedPhaseRef = useRef<string>('title');
+
+  const mobileEval = evaluateMobilePrompt(mobileEnv);
+
+  const syncMobileEnv = useCallback(
+    (dismissedOverride?: boolean) => {
+      const autostart =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('autostart') === '1';
+      const dismissed = dismissedOverride ?? mobilePromptDismissed;
+      setMobileEnv(readBrowserMobileEnv(dismissed, autostart));
+    },
+    [mobilePromptDismissed],
+  );
+
+  // Track mobile viewport / orientation / fullscreen changes live
+  useEffect(() => {
+    const onEnvChange = () => syncMobileEnv();
+    window.addEventListener('resize', onEnvChange);
+    window.addEventListener('orientationchange', onEnvChange);
+    document.addEventListener('fullscreenchange', onEnvChange);
+    document.addEventListener('webkitfullscreenchange', onEnvChange);
+    return () => {
+      window.removeEventListener('resize', onEnvChange);
+      window.removeEventListener('orientationchange', onEnvChange);
+      document.removeEventListener('fullscreenchange', onEnvChange);
+      document.removeEventListener('webkitfullscreenchange', onEnvChange);
+    };
+  }, [syncMobileEnv]);
+
+  // Sync document.body.dataset.state with active game shell state
+  useEffect(() => {
+    const mapped =
+      hud.phase === 'title'
+        ? 'title'
+        : hud.phase === 'paused'
+          ? 'paused'
+          : hud.phase === 'gameover' || hud.phase === 'victory'
+            ? 'gameover'
+            : 'playing';
+    document.body.dataset.state = mapped;
+  }, [hud.phase]);
+
+  // Persist run outcome to local career profile once per completion
+  useEffect(() => {
+    const prev = lastRecordedPhaseRef.current;
+    lastRecordedPhaseRef.current = hud.phase;
+    if (
+      (hud.phase === 'victory' || hud.phase === 'gameover') &&
+      prev !== 'victory' &&
+      prev !== 'gameover'
+    ) {
+      const breakersRepaired = hud.breakers.filter(Boolean).length;
+      setCareer((current) => {
+        const { nextProfile, isNewRecord: nextRecord } = recordRunOutcome(current, {
+          victory: hud.phase === 'victory',
+          escapeMode: hud.escapeMode,
+          playMode: hud.playMode,
+          elapsedSec: hud.elapsedSec,
+          breakersRepaired,
+        });
+        setIsNewRecord(nextRecord);
+        return saveCareerProfile(nextProfile);
+      });
+    } else if (hud.phase === 'playing' || hud.phase === 'title') {
+      setIsNewRecord(false);
+    }
+  }, [hud.phase, hud.breakers, hud.escapeMode, hud.playMode, hud.elapsedSec]);
+
+  useEffect(() => {
+    userSettingsRef.current = userSettings;
+    engineRef.current?.applyUserSettings(userSettings);
+  }, [userSettings]);
+
+  const handleSettingsChange = useCallback((next: UserSettings) => {
+    const saved = saveUserSettings(next);
+    setUserSettings(saved);
+    engineRef.current?.applyUserSettings(saved);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (typeof document === 'undefined') return;
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+      webkitFullscreenElement?: Element | null;
+    };
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      try {
+        if (typeof document.exitFullscreen === 'function') {
+          await document.exitFullscreen();
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          await doc.webkitExitFullscreen();
+        }
+      } catch {
+        // ignore exit restrictions
+      }
+    } else {
+      await requestMobileFullscreenLandscape();
+    }
+    syncMobileEnv();
+  }, [syncMobileEnv]);
 
   useEffect(() => {
     roomPlayersRef.current = roomPlayers;
@@ -179,8 +313,12 @@ export default function App() {
       onReviveRemotePlayer: (targetId) => {
         socketRef.current?.emit('player:revive_target', { targetId });
       },
+      onContextStatusChange: (lost) => {
+        setWebglContextLost(lost);
+      },
     });
 
+    engine.applyUserSettings(userSettingsRef.current);
     engineRef.current = engine;
 
     // Support ?autostart=1&mode=truck|helicopter|railway&play=solo|bots|multiplayer&view=1p|3p
@@ -539,6 +677,10 @@ export default function App() {
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
         if (craftingOpen) {
           setCraftingOpen(false);
           return;
@@ -558,7 +700,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, craftingOpen, handleToggleCrafting, handleToggleVoice]);
+  }, [hud.phase, craftingOpen, settingsOpen, handleToggleCrafting, handleToggleVoice]);
 
   const handleCreateRoom = (playerName: string, mode: EscapeMode) => {
     setMpError(null);
@@ -634,11 +776,14 @@ export default function App() {
           roomCode={roomCode}
           fillWithBots={fillWithBots}
           connectedCount={roomPlayers.length}
+          career={career}
+          modalOpen={settingsOpen || mpModalOpen || genieOpen || mobileEval.shouldShowPrompt}
           onSelectPlayMode={handleSelectPlayMode}
           onSelectEscapeMode={handleSelectEscapeMode}
           onStartMission={handleStartMission}
           onOpenMultiplayer={() => setMpModalOpen(true)}
           onOpenGenieRecon={() => setGenieOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 
@@ -659,6 +804,9 @@ export default function App() {
           hud={hud}
           muted={muted}
           micActive={micActive}
+          isFullscreen={mobileEnv.isFullscreen}
+          isMobileTouch={mobileEval.shouldShowTouchControls}
+          reducedFlash={userSettings.reducedFlash}
           chatMessages={chatMessages}
           onToggleCrafting={handleToggleCrafting}
           onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
@@ -666,6 +814,7 @@ export default function App() {
           onToggleMute={() => {
             if (engineRef.current) setMuted(engineRef.current.toggleMute());
           }}
+          onToggleFullscreen={() => void handleToggleFullscreen()}
           onPause={() => engineRef.current?.setPhase('paused')}
           onUseFirstAid={() => engineRef.current?.useFirstAidKit()}
           onUseAntiRad={() => engineRef.current?.useAntiRadMedicine()}
@@ -675,6 +824,23 @@ export default function App() {
           onLockPointer={() => engineRef.current?.requestPointerLock()}
         />
       )}
+
+      {hud.phase === 'playing' &&
+        mobileEval.shouldShowTouchControls &&
+        !craftingOpen &&
+        !settingsOpen &&
+        !mobileEval.shouldShowPrompt && (
+          <MobileTouchControls
+            hud={hud}
+            onMoveInput={(x, y, sprint) => engineRef.current?.setVirtualMoveInput(x, y, sprint)}
+            onLookDelta={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}
+            onInteract={() => engineRef.current?.performInteract()}
+            onToggleFlashlight={() => engineRef.current?.toggleFlashlight()}
+            onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
+            onUseFirstAid={() => engineRef.current?.useFirstAidKit()}
+            onUseAntiRad={() => engineRef.current?.useAntiRadMedicine()}
+          />
+        )}
 
       {craftingOpen && hud.phase === 'playing' && (
         <CraftingModal
@@ -706,10 +872,53 @@ export default function App() {
 
       <PauseAndOutcomeModals
         hud={hud}
+        career={career}
+        isNewRecord={isNewRecord}
         onResume={() => engineRef.current?.setPhase('playing')}
         onRestart={handleRestart}
         onReturnTitle={handleReturnTitle}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {settingsOpen && (
+        <SettingsModal
+          settings={userSettings}
+          onChange={handleSettingsChange}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {mobileEval.shouldShowPrompt && (
+        <MobileFullscreenPrompt
+          reason={mobileEval.reason}
+          onAcceptedOrSynced={() => syncMobileEnv()}
+          onDismiss={() => {
+            setMobilePromptDismissed(true);
+            syncMobileEnv(true);
+          }}
+        />
+      )}
+
+      {webglContextLost && (
+        <div
+          role="alert"
+          className="fixed inset-0 z-50 bg-[#07090a]/95 flex items-center justify-center p-6"
+        >
+          <div className="max-w-sm bg-[#111415] border border-[#d49b2a]/60 rounded-sm p-6 text-center space-y-3">
+            <h2 className="font-display text-2xl font-bold text-[#f2f4ef]">Restoring Graphics Context</h2>
+            <p className="text-xs text-[#b2b8b3]">
+              The device GPU paused WebGL rendering. Reload if rendering does not resume automatically.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-5 py-2.5 bg-[#d49b2a] hover:bg-[#e5aa36] text-[#0b0d0e] font-bold text-xs rounded-sm cursor-pointer"
+            >
+              Reload Sector 4
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

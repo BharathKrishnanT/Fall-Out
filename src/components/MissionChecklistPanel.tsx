@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, ClipboardList } from 'lucide-react';
 import type { ModeChecklist } from '../game/missionChecklist';
 
@@ -6,6 +6,7 @@ interface MissionChecklistPanelProps {
   checklist: ModeChecklist;
   variant: 'hud' | 'preview';
   defaultExpanded?: boolean;
+  compact?: boolean;
   onOpenCrafting?: () => void;
 }
 
@@ -13,9 +14,13 @@ export const MissionChecklistPanel: React.FC<MissionChecklistPanelProps> = ({
   checklist,
   variant,
   defaultExpanded = true,
+  compact = false,
   onOpenCrafting,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  useEffect(() => {
+    setExpanded(defaultExpanded);
+  }, [defaultExpanded]);
   const isHud = variant === 'hud';
 
   return (
@@ -24,7 +29,7 @@ export const MissionChecklistPanel: React.FC<MissionChecklistPanelProps> = ({
       data-testid="mission-checklist"
       data-checklist-mode={checklist.escapeMode}
       data-checklist-play-mode={checklist.playMode}
-      className="bg-[#0e1112]/88 backdrop-blur-sm border border-white/10 rounded-sm text-[#e6e8e4] pointer-events-auto"
+      className="bg-[#0e1112]/94 border border-white/10 rounded-sm text-[#e6e8e4] pointer-events-auto"
     >
       {/* Header row */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
@@ -62,12 +67,15 @@ export const MissionChecklistPanel: React.FC<MissionChecklistPanelProps> = ({
         </div>
       </div>
 
-      {/* Next action guidance line (always visible, even when collapsed in HUD) */}
+      {/* Next action guidance line (always visible, compact on mobile) */}
       <div className="px-3 py-1.5 bg-[#14191b]/90 border-b border-white/8">
         <div className="text-[10px] font-medium text-[#98a09a]">
           {isHud ? 'Next Objective' : 'Extraction Goal'}
         </div>
-        <p className="text-[11px] leading-snug text-[#f0d08a] mt-0.5" data-testid="checklist-next-action">
+        <p
+          className={`text-[11px] leading-snug text-[#f0d08a] mt-0.5 ${compact && !expanded ? 'line-clamp-1' : ''}`}
+          data-testid="checklist-next-action"
+        >
           {checklist.nextAction}
         </p>
       </div>
@@ -77,7 +85,9 @@ export const MissionChecklistPanel: React.FC<MissionChecklistPanelProps> = ({
         <div
           className={`px-3 py-2 space-y-2.5 ${
             isHud
-              ? 'max-h-[calc(100vh-405px)] min-h-[100px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(212,155,42,0.38)_transparent]'
+              ? compact
+                ? 'max-h-[115px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(212,155,42,0.38)_transparent]'
+                : 'max-h-[calc(100vh-405px)] min-h-[100px] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(212,155,42,0.38)_transparent]'
               : ''
           }`}
         >

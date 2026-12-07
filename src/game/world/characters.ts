@@ -4,38 +4,58 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { MaterialLibrary } from './textures';
 import { addContactShadow } from './models';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
 
 export type CreatureArchetype = 'crawler' | 'spike_wraith' | 'jaw_fiend' | 'flayed_goliath';
 
 export type CreatureAnimSlot = 'idle' | 'walk' | 'run' | 'search' | 'windup' | 'lunge';
 
 export type CreatureMotionAssetId =
+  | 'rest_pose'
   | 'idle'
   | 'walk'
+  | 'walk_heavy'
+  | 'walk_stealth'
+  | 'walk_shamble'
   | 'stalk'
   | 'chase'
+  | 'run_stealth'
   | 'sprint'
   | 'attack_claw'
   | 'attack_slam'
+  | 'heavy_slam'
+  | 'jump_attack'
+  | 'door_breach'
   | 'roar'
   | 'search_listen'
-  | 'search_prowl';
+  | 'search_prowl'
+  | 'search_look';
 
 /**
- * Verified local manifest of 10 CC0 skeletal motion GLB files in /public/assets/models/animations/
- * providing dedicated walking, chasing/sprinting, attacking (claw/slam/roar), and searching (listen/prowl) clips.
+ * Verified local manifest of 19 CC0 Mesh2Motion skeletal motion GLB files in /public/assets/models/animations/
+ * providing exact bind rest-pose + dedicated walking, heavy lumbering, stealth stalking, chasing/sprinting,
+ * attacking (claw/slam/jump-pounce/door-breach/roar), and searching (listen/prowl/look-around) clips.
  */
 export const CREATURE_ANIMATION_MANIFEST: Record<CreatureMotionAssetId, string> = {
+  rest_pose: '/assets/models/animations/creature_rest_pose.glb',
   idle: '/assets/models/animations/creature_idle.glb',
   walk: '/assets/models/animations/creature_walk.glb',
+  walk_heavy: '/assets/models/animations/creature_walk_heavy.glb',
+  walk_stealth: '/assets/models/animations/creature_walk_stealth.glb',
+  walk_shamble: '/assets/models/animations/creature_walk_shamble.glb',
   stalk: '/assets/models/animations/creature_stalk.glb',
   chase: '/assets/models/animations/creature_chase.glb',
+  run_stealth: '/assets/models/animations/creature_run_stealth.glb',
   sprint: '/assets/models/animations/creature_sprint.glb',
   attack_claw: '/assets/models/animations/creature_attack_claw.glb',
   attack_slam: '/assets/models/animations/creature_attack_slam.glb',
+  heavy_slam: '/assets/models/animations/creature_heavy_slam.glb',
+  jump_attack: '/assets/models/animations/creature_jump_attack.glb',
+  door_breach: '/assets/models/animations/creature_door_breach.glb',
   roar: '/assets/models/animations/creature_roar.glb',
   search_listen: '/assets/models/animations/creature_search_listen.glb',
   search_prowl: '/assets/models/animations/creature_search_prowl.glb',
+  search_look: '/assets/models/animations/creature_search_look.glb',
 };
 
 export interface CreatureModelSpec {
@@ -47,21 +67,22 @@ export interface CreatureModelSpec {
   addRebarCrown?: boolean;
   yawOffset?: number;
   clips: Record<CreatureAnimSlot, string>;
-  /** Optional external motion GLBs retargeted onto the creature's skeleton per behavior state. */
+  /** External motion GLBs retargeted with bind-pose world-space similarity transforms onto the creature's skeleton. */
   externalMotionClips?: Partial<Record<CreatureAnimSlot, CreatureMotionAssetId>>;
 }
 
 /**
- * Verified local manifest of 4 gritty realistic skeletally rigged 3D horror creature GLB models
- * in /public/assets/models/creatures/, augmented with retargeted external motion GLB clips.
+ * Verified local manifest of 4 high-realism PBR skeletally rigged 3D horror creature GLB models
+ * in /public/assets/models/creatures/, with full Albedo + Normal + Roughness maps and
+ * 1-to-1 UE/Mesh2Motion skeletal hierarchies for anatomically realistic movement.
  */
 export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpec> = {
   crawler: {
     url: '/assets/models/creatures/creep_crawler.glb',
     targetHeight: 1.78,
-    tintHex: 0xc2adad,
+    tintHex: 0xc8b2b2,
     eyeHex: 0xe6e09e,
-    roughnessFloor: 0.62,
+    roughnessFloor: 0.56,
     clips: {
       idle: 'Idle1_Action',
       walk: 'Walk1_Action',
@@ -72,99 +93,103 @@ export const CREATURE_MODEL_MANIFEST: Record<CreatureArchetype, CreatureModelSpe
     },
   },
   spike_wraith: {
-    url: '/assets/models/creatures/zombie_wraith.glb',
+    url: '/assets/models/creatures/rebar_wraith_pbr.glb',
     targetHeight: 2.28,
-    tintHex: 0x998074,
+    tintHex: 0x9c8276,
     eyeHex: 0xff5a36,
-    roughnessFloor: 0.64,
+    roughnessFloor: 0.58,
     addRebarCrown: true,
     clips: {
-      idle: 'Zombie_Idle',
-      walk: 'Zombie_Walk_Root',
-      run: 'Zombie_Walk_Root',
-      search: 'Zombie_Idle',
-      windup: 'Zombie_EnemySpotted',
-      lunge: 'Zombie_Skill',
+      idle: 'Idle',
+      walk: 'Walk',
+      run: 'Run',
+      search: 'Listen',
+      windup: 'Scream',
+      lunge: 'Attack',
     },
     externalMotionClips: {
+      walk: 'walk_shamble',
       run: 'chase',
-      search: 'search_prowl',
+      search: 'search_look',
+      windup: 'roar',
       lunge: 'attack_claw',
     },
   },
   jaw_fiend: {
-    url: '/assets/models/creatures/jaw_mutant.glb',
-    targetHeight: 1.92,
-    tintHex: 0xa68e82,
+    url: '/assets/models/creatures/maw_fiend_pbr.glb',
+    targetHeight: 1.98,
+    tintHex: 0xb49688,
     eyeHex: 0xffb84d,
-    roughnessFloor: 0.6,
+    roughnessFloor: 0.52,
     clips: {
-      idle: 'Armature|Armature|mixamo.com|Layer0',
-      walk: 'Armature|Armature|mixamo.com|Layer0',
-      run: 'Armature|Armature|mixamo.com|Layer0',
-      search: 'Armature|Armature|mixamo.com|Layer0',
-      windup: 'Armature|Armature|mixamo.com|Layer0',
-      lunge: 'Armature|Armature|mixamo.com|Layer0',
+      idle: 'IdleAlert',
+      walk: 'CrouchWalk',
+      run: 'Run',
+      search: 'IdleAlert',
+      windup: 'AttackPunch',
+      lunge: 'Attack',
     },
     externalMotionClips: {
       idle: 'idle',
-      walk: 'stalk',
-      run: 'sprint',
-      search: 'search_listen',
+      walk: 'walk_stealth',
+      run: 'run_stealth',
+      search: 'search_prowl',
       windup: 'roar',
-      lunge: 'attack_claw',
+      lunge: 'jump_attack',
     },
   },
   flayed_goliath: {
-    url: '/assets/models/creatures/goliath_monster.glb',
-    targetHeight: 2.78,
-    tintHex: 0x9e3528,
+    url: '/assets/models/creatures/flayed_goliath_pbr.glb',
+    targetHeight: 2.76,
+    tintHex: 0xb85c4e,
     eyeHex: 0xff3322,
     roughnessFloor: 0.36,
     clips: {
-      idle: 'Take 001',
-      walk: 'Take 001',
-      run: 'Take 001',
-      search: 'Take 001',
-      windup: 'Take 001',
-      lunge: 'Take 001',
+      idle: 'Walk',
+      walk: 'Walk',
+      run: 'Walk',
+      search: 'TouchWindow',
+      windup: 'Scream',
+      lunge: 'Grab',
     },
     externalMotionClips: {
       idle: 'idle',
-      walk: 'walk',
+      walk: 'walk_heavy',
       run: 'chase',
-      search: 'search_listen',
+      search: 'search_look',
       windup: 'roar',
-      lunge: 'attack_slam',
+      lunge: 'heavy_slam',
     },
   },
 };
 
 /**
  * Pure bone-name mapper from CC0 Mesh2Motion humanoid animation clips (pelvis, spine_01..03,
- * upperarm_l/r, thigh_l/r, etc.) onto Mixamo or custom Chernobyl creature skeletal rigs.
+ * upperarm_l/r, thigh_l/r, etc.) onto exact UE/Mesh2Motion PBR rigs, Mixamo rigs, or custom skeletons.
  */
 const SOURCE_BONE_PATTERNS: Record<string, RegExp[]> = {
-  pelvis: [/mixamorig:?hips/i, /^master_fantasmico/i, /^hips/i, /^pelvis/i],
-  spine_01: [/mixamorig:?spine(?![\d])/i, /^spine1_/i, /^spine_01/i],
-  spine_02: [/mixamorig:?spine1/i, /^spine2_/i, /^spine_02/i],
-  spine_03: [/mixamorig:?spine2/i, /^spine3_/i, /^spine_03/i],
-  neck_01: [/mixamorig:?neck/i, /^neck/i],
-  head: [/mixamorig:?head(?!top)/i, /^head/i],
-  clavicle_l: [/mixamorig:?leftshoulder/i, /^l_shoulder/i],
-  upperarm_l: [/mixamorig:?leftarm/i, /^l_arm/i],
-  lowerarm_l: [/mixamorig:?leftforearm/i, /^l_forearm/i],
-  hand_l: [/mixamorig:?lefthand(?!(thumb|index|middle|ring|pinky))/i, /^l_hand/i],
-  clavicle_r: [/mixamorig:?rightshoulder/i, /^r_shoulder/i],
-  upperarm_r: [/mixamorig:?rightarm/i, /^r_arm/i],
-  lowerarm_r: [/mixamorig:?rightforearm/i, /^r_forearm/i],
-  hand_r: [/mixamorig:?righthand(?!(thumb|index|middle|ring|pinky))/i, /^r_hand/i],
-  thigh_l: [/mixamorig:?leftupleg/i, /^l_thigh/i, /^l_upleg/i],
-  calf_l: [/mixamorig:?leftleg/i, /^l_calf/i, /^l_shin/i],
-  foot_l: [/mixamorig:?leftfoot/i, /^l_foot/i],
-  thigh_r: [/mixamorig:?rightupleg/i, /^r_thigh/i, /^r_upleg/i],
-  calf_r: [/mixamorig:?rightleg/i, /^r_calf/i, /^r_shin/i],
-  foot_r: [/mixamorig:?rightfoot/i, /^r_foot/i],
+  pelvis: [/^pelvis$/i, /mixamorig:?hips/i, /^master_fantasmico/i, /^hips/i],
+  spine_01: [/^spine_01$/i, /mixamorig:?spine(?![\d])/i, /^spine1_/i],
+  spine_02: [/^spine_02$/i, /mixamorig:?spine1/i, /^spine2_/i],
+  spine_03: [/^spine_03$/i, /mixamorig:?spine2/i, /^spine3_/i],
+  neck_01: [/^neck_01$/i, /mixamorig:?neck/i, /^neck/i],
+  head: [/^head$/i, /mixamorig:?head(?!top)/i, /^head(?!_leaf|top)/i],
+  clavicle_l: [/^clavicle_l$/i, /mixamorig:?leftshoulder/i, /^l_shoulder/i],
+  upperarm_l: [/^upperarm_l$/i, /mixamorig:?leftarm/i, /^l_arm/i],
+  lowerarm_l: [/^lowerarm_l$/i, /mixamorig:?leftforearm/i, /^l_forearm/i],
+  hand_l: [/^hand_l$/i, /mixamorig:?lefthand(?!(thumb|index|middle|ring|pinky))/i, /^l_hand/i],
+  clavicle_r: [/^clavicle_r$/i, /mixamorig:?rightshoulder/i, /^r_shoulder/i],
+  upperarm_r: [/^upperarm_r$/i, /mixamorig:?rightarm/i, /^r_arm/i],
+  lowerarm_r: [/^lowerarm_r$/i, /mixamorig:?rightforearm/i, /^r_forearm/i],
+  hand_r: [/^hand_r$/i, /mixamorig:?righthand(?!(thumb|index|middle|ring|pinky))/i, /^r_hand/i],
+  thigh_l: [/^thigh_l$/i, /mixamorig:?leftupleg/i, /^l_thigh/i, /^l_upleg/i],
+  calf_l: [/^calf_l$/i, /mixamorig:?leftleg/i, /^l_calf/i, /^l_shin/i],
+  foot_l: [/^foot_l$/i, /mixamorig:?leftfoot/i, /^l_foot/i],
+  ball_l: [/^ball_l$/i, /mixamorig:?lefttoebase/i],
+  thigh_r: [/^thigh_r$/i, /mixamorig:?rightupleg/i, /^r_thigh/i, /^r_upleg/i],
+  calf_r: [/^calf_r$/i, /mixamorig:?rightleg/i, /^r_calf/i, /^r_shin/i],
+  foot_r: [/^foot_r$/i, /mixamorig:?rightfoot/i, /^r_foot/i],
+  ball_r: [/^ball_r$/i, /mixamorig:?righttoebase/i],
 };
 
 export function mapMotionBoneToCreatureBone(
@@ -199,23 +224,38 @@ export function selectCreatureAnimSlot(
 }
 
 /**
- * Rest-pose relative quaternion retargeting:
- * For each matched bone's quaternion track, extracts frame-0 delta rotation (qSrc0^-1 * qSrcT)
- * and composes it with the target bone's bind/rest quaternion so the creature animates naturally
- * without rest-pose twisting, root floating, or mesh distortion.
+ * World-space bind-pose similarity retargeting:
+ * When `sourceRestRoot` (Mesh2Motion rest-pose skeleton) is provided, transforms every bone's
+ * motion through exact bind-pose world quaternions:
+ *   qWorldDelta(t) = (qSrcParentWorld0 * qSrcLocal(t)) * qSrcWorld0^-1
+ *   qDstLocal(t)   = qDstParentWorld0^-1 * qWorldDelta(t) * qDstWorld0
+ * This guarantees anatomically true limb axes (zero arm twist or sideways leg swing) across
+ * both native UE/Mesh2Motion PBR horror rigs and Mixamo rigs, strips X/Z root drift, and
+ * calls `.optimize()` to eliminate redundant keyframes for high FPS.
  */
 export function retargetMotionClipToRig(
   sourceClip: THREE.AnimationClip,
   targetRoot: THREE.Object3D,
   clipName: string,
-  motionStrength = 0.85,
+  motionStrength = 0.92,
+  sourceRestRoot?: THREE.Object3D | null,
 ): THREE.AnimationClip | null {
+  targetRoot.updateMatrixWorld(true);
   const boneMap = new Map<string, THREE.Object3D>();
   targetRoot.traverse((obj) => {
     if (obj.name) {
       boneMap.set(obj.name, obj);
     }
   });
+
+  const srcBoneMap = new Map<string, THREE.Object3D>();
+  if (sourceRestRoot) {
+    sourceRestRoot.updateMatrixWorld(true);
+    sourceRestRoot.traverse((obj) => {
+      if (obj.name) srcBoneMap.set(obj.name.toLowerCase(), obj);
+    });
+  }
+
   const targetBoneNames = Array.from(boneMap.keys());
   const tracks: THREE.KeyframeTrack[] = [];
 
@@ -224,6 +264,12 @@ export function retargetMotionClipToRig(
   const qDelta = new THREE.Quaternion();
   const qIdentity = new THREE.Quaternion();
   const qOut = new THREE.Quaternion();
+  const qSrcWorld0 = new THREE.Quaternion();
+  const qSrcWorld0Inv = new THREE.Quaternion();
+  const qSrcParentWorld0 = new THREE.Quaternion();
+  const qDstWorld0 = new THREE.Quaternion();
+  const qDstParentWorld0Inv = new THREE.Quaternion();
+  const qWorldDelta = new THREE.Quaternion();
 
   for (const track of sourceClip.tracks) {
     if (!(track instanceof THREE.QuaternionKeyframeTrack)) continue;
@@ -240,30 +286,69 @@ export function retargetMotionClipToRig(
 
     const vals = track.values;
     if (vals.length < 4) continue;
-    qSrc0Inv.set(vals[0], vals[1], vals[2], vals[3]).normalize().invert();
-    const restQuat = targetBone.quaternion.clone().normalize();
-    const isRootBone = rawBone.toLowerCase() === 'pelvis';
-    const boneWeight = isRootBone ? Math.min(0.45, motionStrength * 0.55) : motionStrength;
 
+    const srcBone = srcBoneMap.get(rawBone.toLowerCase()) ?? null;
+    const isRootBone = rawBone.toLowerCase() === 'pelvis';
+    const boneWeight = isRootBone ? Math.min(0.85, motionStrength) : motionStrength;
     const outValues = new Float32Array(vals.length);
-    for (let i = 0; i < vals.length; i += 4) {
-      qSrcT.set(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]).normalize();
-      qDelta.copy(qSrc0Inv).multiply(qSrcT).normalize();
-      if (boneWeight < 0.999) {
-        qDelta.slerp(qIdentity, 1 - boneWeight).normalize();
+
+    if (srcBone) {
+      // Exact bind-pose world-space similarity transform (eliminates local-axis mismatch!)
+      srcBone.getWorldQuaternion(qSrcWorld0).normalize();
+      qSrcWorld0Inv.copy(qSrcWorld0).invert();
+      if (srcBone.parent) {
+        srcBone.parent.getWorldQuaternion(qSrcParentWorld0).normalize();
+      } else {
+        qSrcParentWorld0.identity();
       }
-      qOut.copy(restQuat).multiply(qDelta).normalize();
-      outValues[i] = qOut.x;
-      outValues[i + 1] = qOut.y;
-      outValues[i + 2] = qOut.z;
-      outValues[i + 3] = qOut.w;
+
+      targetBone.getWorldQuaternion(qDstWorld0).normalize();
+      if (targetBone.parent) {
+        targetBone.parent.getWorldQuaternion(qDstParentWorld0Inv).normalize().invert();
+      } else {
+        qDstParentWorld0Inv.identity();
+      }
+
+      for (let i = 0; i < vals.length; i += 4) {
+        qSrcT.set(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]).normalize();
+        // World-space rotation delta from bind pose
+        qWorldDelta.copy(qSrcParentWorld0).multiply(qSrcT).multiply(qSrcWorld0Inv).normalize();
+        if (boneWeight < 0.999) {
+          qWorldDelta.slerp(qIdentity, 1 - boneWeight).normalize();
+        }
+        // Convert world delta cleanly into target bone's local coordinate frame
+        qOut.copy(qDstParentWorld0Inv).multiply(qWorldDelta).multiply(qDstWorld0).normalize();
+        outValues[i] = qOut.x;
+        outValues[i + 1] = qOut.y;
+        outValues[i + 2] = qOut.z;
+        outValues[i + 3] = qOut.w;
+      }
+    } else {
+      // Fallback relative-delta retargeting when no source bind skeleton is supplied
+      qSrc0Inv.set(vals[0], vals[1], vals[2], vals[3]).normalize().invert();
+      const restQuat = targetBone.quaternion.clone().normalize();
+      const fallbackWeight = isRootBone ? Math.min(0.45, motionStrength * 0.55) : motionStrength;
+      for (let i = 0; i < vals.length; i += 4) {
+        qSrcT.set(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]).normalize();
+        qDelta.copy(qSrc0Inv).multiply(qSrcT).normalize();
+        if (fallbackWeight < 0.999) {
+          qDelta.slerp(qIdentity, 1 - fallbackWeight).normalize();
+        }
+        qOut.copy(restQuat).multiply(qDelta).normalize();
+        outValues[i] = qOut.x;
+        outValues[i + 1] = qOut.y;
+        outValues[i + 2] = qOut.z;
+        outValues[i + 3] = qOut.w;
+      }
     }
 
     tracks.push(new THREE.QuaternionKeyframeTrack(`${targetName}.quaternion`, track.times.slice(), outValues));
   }
 
   if (tracks.length < 3) return null;
-  return new THREE.AnimationClip(clipName, sourceClip.duration, tracks);
+  const clip = new THREE.AnimationClip(clipName, sourceClip.duration, tracks);
+  clip.optimize();
+  return clip;
 }
 
 const creatureGltfLoader = new GLTFLoader();
@@ -367,6 +452,9 @@ export interface CreatureVisual {
   group: THREE.Group;
   fallbackGroup?: THREE.Group;
   modelRoot?: THREE.Object3D;
+  lodHighMesh?: THREE.Object3D | null;
+  lodLowMesh?: THREE.Object3D | null;
+  animAccumDt?: number;
   mixer?: THREE.AnimationMixer;
   actions?: Partial<Record<CreatureAnimSlot, THREE.AnimationAction>>;
   activeActionSlot?: CreatureAnimSlot;
@@ -589,10 +677,10 @@ function createOrganicFleshPbr(
  * Shared character material cache so multiple suits & creatures share GPU resources efficiently.
  */
 export interface CharacterMaterialBank {
-  yellowSuit: THREE.MeshPhysicalMaterial;
+  yellowSuit: THREE.MeshStandardMaterial;
   seamBlueGrey: THREE.MeshStandardMaterial;
   visorGasket: THREE.MeshStandardMaterial;
-  visorSlate: THREE.MeshPhysicalMaterial;
+  visorSlate: THREE.MeshStandardMaterial;
   rubberBlack: THREE.MeshStandardMaterial;
   badgeDark: THREE.MeshStandardMaterial;
   tankAlloy: THREE.MeshStandardMaterial;
@@ -602,8 +690,8 @@ export interface CharacterMaterialBank {
   wraithCloth: THREE.MeshStandardMaterial;
   rebarRust: THREE.MeshStandardMaterial;
   fiendBoneSkin: THREE.MeshStandardMaterial;
-  flayedMuscle: THREE.MeshPhysicalMaterial;
-  flayedBlood: THREE.MeshPhysicalMaterial;
+  flayedMuscle: THREE.MeshStandardMaterial;
+  flayedBlood: THREE.MeshStandardMaterial;
   eyePale: THREE.MeshStandardMaterial;
   eyeHollow: THREE.MeshStandardMaterial;
   teethIvory: THREE.MeshStandardMaterial;
@@ -639,16 +727,15 @@ export function createCharacterMaterialBank(): CharacterMaterialBank {
     flayedPbr.roughnessMap,
   ];
 
-  // Signature glossy amber-yellow protective hazmat suit (matches user ref images 1-4)
-  const yellowSuit = new THREE.MeshPhysicalMaterial({
+  // Signature glossy amber-yellow protective hazmat suit (standard PBR avoids expensive dual-lobe clearcoat BRDF)
+  const yellowSuit = new THREE.MeshStandardMaterial({
     color: 0xe0a320,
     normalMap: suitMaps.normalMap,
     normalScale: new THREE.Vector2(0.85, 0.85),
     roughnessMap: suitMaps.roughnessMap,
-    roughness: 0.44,
-    metalness: 0.04,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.24,
+    roughness: 0.34,
+    metalness: 0.08,
+    envMapIntensity: 1.2,
   });
 
   const seamBlueGrey = new THREE.MeshStandardMaterial({
@@ -663,12 +750,11 @@ export function createCharacterMaterialBank(): CharacterMaterialBank {
     metalness: 0.16,
   });
 
-  const visorSlate = new THREE.MeshPhysicalMaterial({
+  const visorSlate = new THREE.MeshStandardMaterial({
     color: 0x5f778a,
-    roughness: 0.14,
-    metalness: 0.26,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    roughness: 0.12,
+    metalness: 0.36,
+    envMapIntensity: 1.45,
   });
 
   const rubberBlack = new THREE.MeshStandardMaterial({
@@ -746,26 +832,24 @@ export function createCharacterMaterialBank(): CharacterMaterialBank {
     metalness: 0.08,
   });
 
-  const flayedMuscle = new THREE.MeshPhysicalMaterial({
+  const flayedMuscle = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: flayedPbr.map,
     normalMap: flayedPbr.normalMap,
     normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: flayedPbr.roughnessMap,
-    roughness: 0.42,
-    metalness: 0.1,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.28,
+    roughness: 0.36,
+    metalness: 0.12,
+    envMapIntensity: 1.15,
   });
 
-  const flayedBlood = new THREE.MeshPhysicalMaterial({
+  const flayedBlood = new THREE.MeshStandardMaterial({
     color: 0x5c110d,
     normalMap: flayedPbr.normalMap,
     normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.24,
-    metalness: 0.14,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.18,
+    roughness: 0.2,
+    metalness: 0.18,
+    envMapIntensity: 1.35,
   });
 
   const eyePale = new THREE.MeshStandardMaterial({
@@ -1058,6 +1142,13 @@ export function buildYellowHazmatOperator(
     statusLed,
     backStatusLed,
   );
+  mergeStaticMeshesByMaterial(leftLeg);
+  mergeStaticMeshesByMaterial(rightLeg);
+  mergeStaticMeshesByMaterial(leftArm);
+  mergeStaticMeshesByMaterial(rightArm);
+  mergeStaticMeshesByMaterial(headGroup);
+  mergeStaticMeshesByMaterial(bodyGroup, new Set<THREE.Object3D>([leftLeg, rightLeg, leftArm, rightArm, headGroup]));
+
   group.add(bodyGroup);
 
   return { group, bodyGroup, headGroup, statusMat, flashlightLensMat, leftLeg, rightLeg, leftArm, rightArm };
@@ -1782,15 +1873,30 @@ export async function hydrateCreatureWithRealModel(
   isSoftwareGl: boolean,
 ): Promise<boolean> {
   const spec = CREATURE_MODEL_MANIFEST[vis.archetype];
-  const gltf = await loadCreatureGltfCached(spec.url);
+  const [gltf, restGltf] = await Promise.all([
+    loadCreatureGltfCached(spec.url),
+    spec.externalMotionClips ? loadCreatureGltfCached(CREATURE_ANIMATION_MANIFEST.rest_pose) : Promise.resolve(null),
+  ]);
   if (!gltf) return false;
 
   const cloned = SkeletonUtils.clone(gltf.scene);
   const tintColor = new THREE.Color(spec.tintHex);
+  let lodHighMesh: THREE.Object3D | null = null;
+  let lodLowMesh: THREE.Object3D | null = null;
 
   cloned.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
+
+    // Detect paired HighPoly / LowPoly LOD meshes inside the same GLB (never render both at once!)
+    if (/^highpoly$/i.test(mesh.name)) {
+      lodHighMesh = mesh;
+      mesh.visible = !isSoftwareGl;
+    } else if (/^lowpoly$/i.test(mesh.name)) {
+      lodLowMesh = mesh;
+      mesh.visible = isSoftwareGl;
+    }
+
     mesh.castShadow = !isSoftwareGl;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -1806,7 +1912,14 @@ export async function hydrateCreatureWithRealModel(
       if ('metalness' in mat) {
         mat.metalness = Math.min(0.25, mat.metalness ?? 0.1);
       }
-      // Keep software WebGL fast while preserving albedo maps & full skeletal rigging
+      if ('envMapIntensity' in mat) {
+        mat.envMapIntensity = 1.05;
+      }
+      // Enhance dedicated MonsterEyes material with eerie Chernobyl bioluminescence
+      if (/monstereyes/i.test(mat.name)) {
+        mat.emissive = new THREE.Color(spec.eyeHex);
+        mat.emissiveIntensity = 2.4;
+      }
       if (isSoftwareGl) {
         if ('normalMap' in mat) mat.normalMap = null;
         if ('roughnessMap' in mat) mat.roughnessMap = null;
@@ -1848,44 +1961,56 @@ export async function hydrateCreatureWithRealModel(
   }
   modelRoot.add(cloned);
 
-  // Attach signature glowing Chernobyl eyes + iconic rusted rebar burst on Rebar Wraith
-  const eyeY = spec.targetHeight * (vis.archetype === 'crawler' ? 0.62 : 0.87);
-  const eyeZ = vis.archetype === 'crawler' ? 0.42 : 0.22;
-  const eyeGeo = new THREE.SphereGeometry(0.026, 8, 8);
-  for (const xEye of [-0.075, 0.075]) {
-    const eye = new THREE.Mesh(eyeGeo, vis.accentMat);
-    eye.position.set(xEye, eyeY, eyeZ);
-    modelRoot.add(eye);
-  }
-
-  if (spec.addRebarCrown) {
-    const rebarCrown = new THREE.Group();
-    rebarCrown.position.set(0, spec.targetHeight * 0.72, -0.08);
-    const spikeGeo = new THREE.CylinderGeometry(0.009, 0.02, 1.0, 5);
-    const chipGeo = new THREE.DodecahedronGeometry(0.036, 0);
-    for (let i = 0; i < 36; i++) {
-      const t = i / 36;
-      const angle = -Math.PI * 0.85 + t * Math.PI * 1.7 + Math.sin(i * 4.3) * 0.18;
-      const len = 0.5 + ((i * 13) % 9) * 0.08;
-      const spike = new THREE.Mesh(spikeGeo, cMats.rebarRust);
-      spike.scale.set(1, len, 1);
-      const dir = new THREE.Vector3(Math.sin(angle), Math.cos(angle) * 0.8 + 0.18, -0.32).normalize();
-      spike.position.copy(dir).multiplyScalar(len * 0.52);
-      spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-      rebarCrown.add(spike);
-      if (i % 6 === 0) {
-        const chip = new THREE.Mesh(chipGeo, mats.concrete);
-        chip.position.copy(dir).multiplyScalar(len * 0.78);
-        rebarCrown.add(chip);
-      }
+  // Capture head & jaw bones on real rig for expressive scanning, glowing eyes & jaw-snap overlays
+  let rigHeadBone: THREE.Object3D | null = null;
+  let rigJawBone: THREE.Object3D | null = null;
+  let rigSpineBone: THREE.Object3D | null = null;
+  cloned.traverse((obj) => {
+    if (!rigHeadBone && /(^head$|mixamorig:?head(?!top))/i.test(obj.name)) {
+      rigHeadBone = obj;
     }
-    modelRoot.add(rebarCrown);
+    if (!rigJawBone && /^jaw$/i.test(obj.name)) {
+      rigJawBone = obj;
+    }
+    if (!rigSpineBone && /^(spine_03|spine_02|mixamorig:?spine2)/i.test(obj.name)) {
+      rigSpineBone = obj;
+    }
+  });
+
+  // Iconic rusted rebar burst on Rebar Wraith using a single InstancedMesh (1 draw call instead of 36!)
+  if (spec.addRebarCrown) {
+    const spikeCount = 28;
+    const spikeGeo = new THREE.CylinderGeometry(0.009, 0.02, 1.0, 5);
+    const spikeInst = new THREE.InstancedMesh(spikeGeo, cMats.rebarRust, spikeCount);
+    spikeInst.castShadow = false;
+    spikeInst.frustumCulled = false;
+    const dummy = new THREE.Object3D();
+    const up = new THREE.Vector3(0, 1, 0);
+    const dir = new THREE.Vector3();
+    for (let i = 0; i < spikeCount; i++) {
+      const t = i / spikeCount;
+      const angle = -Math.PI * 0.82 + t * Math.PI * 1.64 + Math.sin(i * 4.3) * 0.16;
+      const len = 0.45 + ((i * 13) % 9) * 0.075;
+      dir.set(Math.sin(angle), Math.cos(angle) * 0.78 + 0.16, -0.34).normalize();
+      dummy.position.copy(dir).multiplyScalar(len * 0.48);
+      dummy.quaternion.setFromUnitVectors(up, dir);
+      dummy.scale.set(1, len, 1);
+      dummy.updateMatrix();
+      spikeInst.setMatrixAt(i, dummy.matrix);
+    }
+    spikeInst.instanceMatrix.needsUpdate = true;
+    spikeInst.position.set(0, spec.targetHeight * 0.72, -0.06);
+    modelRoot.add(spikeInst);
   }
 
-  // Bind skeletal AnimationMixer & map both native GLB clips and retargeted external motion GLBs
+  // Bind skeletal AnimationMixer & map both native GLB clips and world-space retargeted Mesh2Motion clips
   const mixer = new THREE.AnimationMixer(cloned);
   const actions: Partial<Record<CreatureAnimSlot, THREE.AnimationAction>> = {};
-  const availableClips = gltf.animations ?? [];
+  const availableClips = (gltf.animations ?? []).map((c) => {
+    const clonedClip = c.clone();
+    clonedClip.optimize();
+    return clonedClip;
+  });
 
   const findClip = (desiredName: string): THREE.AnimationClip | undefined => {
     const exact = availableClips.find((c) => c.name === desiredName);
@@ -1894,19 +2019,7 @@ export async function hydrateCreatureWithRealModel(
     return availableClips.find((c) => c.name.toLowerCase().includes(lower));
   };
 
-  // Capture head & jaw bones on real rig for expressive scanning & bite overlays
-  let rigHeadBone: THREE.Object3D | null = null;
-  let rigJawBone: THREE.Object3D | null = null;
-  cloned.traverse((obj) => {
-    if (!rigHeadBone && /(mixamorig:?head(?!top)|^head)/i.test(obj.name)) {
-      rigHeadBone = obj;
-    }
-    if (!rigJawBone && /jaw/i.test(obj.name)) {
-      rigJawBone = obj;
-    }
-  });
-
-  // Load any external CC0 skeletal motion clips specified for this creature archetype in parallel
+  // Load any external CC0 Mesh2Motion skeletal motion clips specified for this creature archetype in parallel
   const extEntries = spec.externalMotionClips
     ? (Object.entries(spec.externalMotionClips) as Array<[CreatureAnimSlot, CreatureMotionAssetId]>)
     : [];
@@ -1919,7 +2032,8 @@ export async function hydrateCreatureWithRealModel(
 
   let retargetedCount = 0;
   const retargetedBySlot = new Map<CreatureAnimSlot, THREE.AnimationClip>();
-  const motionStrength = vis.archetype === 'flayed_goliath' ? 0.65 : 0.88;
+  const sourceRestRoot = restGltf?.scene ?? null;
+  const motionStrength = vis.archetype === 'flayed_goliath' ? 0.92 : 0.95;
   for (const item of loadedExt) {
     if (!item.clip) continue;
     const retargeted = retargetMotionClipToRig(
@@ -1927,6 +2041,7 @@ export async function hydrateCreatureWithRealModel(
       cloned,
       `${vis.archetype}_${item.slot}_${item.motionId}`,
       motionStrength,
+      sourceRestRoot,
     );
     if (retargeted) {
       retargetedBySlot.set(item.slot, retargeted);
@@ -1950,6 +2065,9 @@ export async function hydrateCreatureWithRealModel(
   }
 
   vis.modelRoot = modelRoot;
+  vis.lodHighMesh = lodHighMesh;
+  vis.lodLowMesh = lodLowMesh;
+  vis.animAccumDt = 0;
   vis.mixer = mixer;
   vis.actions = actions;
   vis.modelLoaded = true;
@@ -1963,6 +2081,7 @@ export async function hydrateCreatureWithRealModel(
 
 /**
  * Steps either the loaded skeletal GLB/GLTF AnimationMixer with smooth state crossfading,
+ * automatic HighPoly/LowPoly LOD switching & distance animation throttling,
  * or the instant procedural fallback anatomy while models finish streaming in.
  */
 export function updateCreatureVisualAnimation(
@@ -1974,19 +2093,28 @@ export function updateCreatureVisualAnimation(
   elapsedSec: number,
   seedOffset: number,
   scanYawOffset: number,
+  distToCameraSq = 0,
+  isSoftwareGl = false,
 ) {
   vis.accentMat.emissiveIntensity =
     state === 'windup' ? 5.2 : state === 'lunge' ? 4.2 : searchPhase === 'scanning_last_seen' ? 3.1 : 1.9;
 
   if (vis.modelLoaded && vis.mixer && vis.actions) {
+    // Switch HighPoly / LowPoly LOD mesh cleanly by camera distance (34m threshold)
+    if (vis.lodHighMesh && vis.lodLowMesh) {
+      const useLow = isSoftwareGl || distToCameraSq > 34 * 34;
+      vis.lodHighMesh.visible = !useLow;
+      vis.lodLowMesh.visible = useLow;
+    }
+
     const desiredSlot = selectCreatureAnimSlot(state, searchPhase, speed);
 
     if (desiredSlot !== vis.activeActionSlot) {
       const prev = vis.activeActionSlot ? vis.actions[vis.activeActionSlot] : undefined;
       const next = vis.actions[desiredSlot] ?? vis.actions.walk ?? vis.actions.idle;
       if (next && next !== prev) {
-        const fadeDuration = desiredSlot === 'lunge' || desiredSlot === 'windup' ? 0.14 : 0.24;
-        next.reset().setEffectiveTimeScale(desiredSlot === 'lunge' ? 1.45 : desiredSlot === 'run' ? 1.25 : 1.0);
+        const fadeDuration = desiredSlot === 'lunge' || desiredSlot === 'windup' ? 0.14 : 0.26;
+        next.reset().setEffectiveTimeScale(desiredSlot === 'lunge' ? 1.38 : desiredSlot === 'run' ? 1.2 : 1.0);
         next.setEffectiveWeight(1);
         next.play();
         if (prev) {
@@ -2000,60 +2128,62 @@ export function updateCreatureVisualAnimation(
     if (active) {
       const rate =
         desiredSlot === 'lunge'
-          ? 1.5
+          ? 1.4
           : desiredSlot === 'windup'
-            ? 1.25
+            ? 1.2
             : desiredSlot === 'search'
               ? 0.92
               : desiredSlot === 'run'
-                ? Math.max(1.05, speed / 3.8)
+                ? Math.max(1.05, speed / 3.9)
                 : desiredSlot === 'walk'
-                  ? Math.max(0.78, speed / 3.2)
+                  ? Math.max(0.82, speed / 3.1)
                   : 1.0;
       active.timeScale = rate;
     }
 
-    vis.mixer.update(dt);
+    // Distance-based skeletal animation update rate: full 60Hz within 46m, 20Hz beyond 46m
+    const stepInterval = distToCameraSq > 46 * 46 ? 0.05 : 0;
+    vis.animAccumDt = (vis.animAccumDt ?? 0) + dt;
+    if (vis.animAccumDt >= stepInterval) {
+      vis.mixer.update(vis.animAccumDt);
+      vis.animAccumDt = 0;
+    }
 
-    // Expressive per-state posture, forward chase hunch, searching head sweep & jaw snap layered cleanly on top
+    // Expressive per-state posture, forward chase hunch, searching head sweep & jaw snap
     if (vis.modelRoot) {
       const targetY =
         state === 'windup'
-          ? -0.14
+          ? -0.1
           : state === 'lunge'
-            ? 0.08
+            ? 0.06
             : searchPhase === 'scanning_last_seen'
-              ? -0.05
+              ? -0.04
               : 0;
       const targetPitch =
         state === 'lunge'
-          ? 0.24
+          ? 0.18
           : desiredSlot === 'run'
-            ? 0.14
+            ? 0.1
             : state === 'windup'
-              ? -0.12
+              ? -0.08
               : searchPhase === 'scanning_last_seen'
-                ? 0.08
+                ? 0.06
                 : 0;
       vis.modelRoot.position.y = THREE.MathUtils.damp(vis.modelRoot.position.y, targetY, 10, dt);
       vis.modelRoot.rotation.x = THREE.MathUtils.damp(vis.modelRoot.rotation.x, targetPitch, 9, dt);
       vis.modelRoot.rotation.z =
         state === 'windup'
-          ? Math.sin(elapsedSec * 24 + seedOffset) * 0.08
-          : desiredSlot === 'run'
-            ? Math.sin(elapsedSec * 9.5 + seedOffset) * 0.045
-            : THREE.MathUtils.damp(vis.modelRoot.rotation.z, 0, 8, dt);
+          ? Math.sin(elapsedSec * 22 + seedOffset) * 0.055
+          : THREE.MathUtils.damp(vis.modelRoot.rotation.z, 0, 8, dt);
       vis.modelRoot.rotation.y =
-        searchPhase === 'scanning_last_seen' ? scanYawOffset * 0.34 : THREE.MathUtils.damp(vis.modelRoot.rotation.y, 0, 8, dt);
+        searchPhase === 'scanning_last_seen' ? scanYawOffset * 0.28 : THREE.MathUtils.damp(vis.modelRoot.rotation.y, 0, 8, dt);
     }
 
     if (vis.rigHeadBone && searchPhase === 'scanning_last_seen') {
-      vis.rigHeadBone.rotation.y += scanYawOffset * 0.42;
+      vis.rigHeadBone.rotation.y += scanYawOffset * 0.36;
     }
-    if (vis.rigJawBone) {
-      if (state === 'windup' || state === 'lunge') {
-        vis.rigJawBone.rotation.z += 0.35 + Math.abs(Math.sin(elapsedSec * 18)) * 0.22;
-      }
+    if (vis.rigJawBone && (state === 'windup' || state === 'lunge')) {
+      vis.rigJawBone.rotation.z += 0.32 + Math.abs(Math.sin(elapsedSec * 18)) * 0.2;
     }
     return;
   }
