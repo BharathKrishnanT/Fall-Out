@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { RotateCcw, SlidersHorizontal, Volume2, X } from 'lucide-react';
+import { Gamepad2, RotateCcw, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import {
   DEFAULT_USER_SETTINGS,
   type QualityPreference,
   type UserSettings,
 } from '../game/settings';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   settings: UserSettings;
@@ -244,18 +245,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onChange
               />
             </label>
           </div>
+          <div className="flex items-start gap-2.5 px-3 py-2 bg-[#0b0e0f] border border-white/10 rounded-sm text-[11px] text-[#9ea5a0]">
+            <Gamepad2 className="w-4 h-4 text-[#d49b2a] shrink-0 mt-0.5" />
+            <span>
+              <strong className="text-[#dce0dc]">Xbox / PlayStation Controller Ready:</strong> LS Move · RS Look · L3/LT Sprint · A/Cross Interact · X/Square Flare · Y/Triangle Light · LB/RB Meds · D-Pad Decoy/Weld/Radar/Craft.
+            </span>
+          </div>
         </section>
 
         {/* Footer actions */}
-        <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-4">
-          <button
-            type="button"
-            onClick={() => onChange({ ...DEFAULT_USER_SETTINGS })}
-            className="flex items-center gap-1.5 px-3 py-2 bg-[#181c1e] hover:bg-[#23292c] border border-white/12 text-xs font-medium text-[#c6ccc7] rounded-sm cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Defaults
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 pt-4">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onChange({ ...DEFAULT_USER_SETTINGS })}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#181c1e] hover:bg-[#23292c] border border-white/12 text-xs font-medium text-[#c6ccc7] rounded-sm cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Defaults
+            </button>
+            <PWAInstallButton compact />
+          </div>
 
           <button
             type="button"

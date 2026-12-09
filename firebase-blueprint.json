@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "UserCareer": {
+      "title": "UserCareer",
+      "description": "Private cross-device Sector 4 career profile, unlocked Pripyat Lore Archive, and fastest difficulty/route times for an authenticated operator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "callsign": { "type": "string" },
+        "totalRuns": { "type": "number" },
+        "totalEscapes": { "type": "number" },
+        "totalBreakersRepaired": { "type": "number" },
+        "bestEscapeSeconds": { "type": "object" },
+        "bestEscapeByDifficulty": { "type": "object" },
+        "unlockedLoreIds": { "type": "array", "items": { "type": "string" } },
+        "dailyCompletedDates": { "type": "array", "items": { "type": "string" } },
+        "lastEscapeMode": { "type": "string" },
+        "lastPlayMode": { "type": "string" },
+        "lastDifficulty": { "type": "string" },
+        "lastOperatorClass": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": [
+        "uid",
+        "callsign",
+        "totalRuns",
+        "totalEscapes",
+        "totalBreakersRepaired",
+        "unlockedLoreIds",
+        "dailyCompletedDates",
+        "lastEscapeMode",
+        "lastPlayMode",
+        "lastDifficulty",
+        "lastOperatorClass",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardRun": {
+      "title": "LeaderboardRun",
+      "description": "Immutable verified Sector 4 extraction run entry displayed on the public Daily Run & Route Speedrun Leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "callsign": { "type": "string" },
+        "escapeMode": { "type": "string" },
+        "difficulty": { "type": "string" },
+        "operatorClass": { "type": "string" },
+        "mutators": { "type": "array", "items": { "type": "string" } },
+        "dailyDate": { "type": "string" },
+        "escapeTimeSec": { "type": "number" },
+        "loreFoundCount": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": [
+        "uid",
+        "callsign",
+        "escapeMode",
+        "difficulty",
+        "operatorClass",
+        "mutators",
+        "escapeTimeSec",
+        "loreFoundCount",
+        "isPublic",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserCareer",
+      "description": "Private operator career profile and Lore Archive, strictly readable and writable only by the authenticated owner."
+    },
+    "/leaderboard_runs/{runId}": {
+      "schema": "LeaderboardRun",
+      "description": "Publicly readable, create-only immutable speedrun and Daily Run extraction records."
+    }
+  }
+}

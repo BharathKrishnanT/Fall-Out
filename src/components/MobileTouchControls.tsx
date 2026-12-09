@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Eye, Flashlight, Hand, HeartPulse, Pill, Zap } from 'lucide-react';
+import { Crosshair, Disc, Eye, Flame, Flashlight, Hand, HeartPulse, Pill, Radio, RotateCw, Shield, Wind, Zap } from 'lucide-react';
 import type { GameHudSnapshot } from '../game/types';
 import { applyRadialDeadzone } from '../game/settings';
 
@@ -12,6 +12,13 @@ interface MobileTouchControlsProps {
   onToggleCameraMode: () => void;
   onUseFirstAid: () => void;
   onUseAntiRad: () => void;
+  onThrowFlare: () => void;
+  onDeployDecoy: () => void;
+  onWeldDoor: () => void;
+  onToggleGasMask: () => void;
+  onThrowBolt: () => void;
+  onCrankDynamo: () => void;
+  onDropPing: () => void;
 }
 
 const STICK_RADIUS = 48;
@@ -25,6 +32,13 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onToggleCameraMode,
   onUseFirstAid,
   onUseAntiRad,
+  onThrowFlare,
+  onDeployDecoy,
+  onWeldDoor,
+  onToggleGasMask,
+  onThrowBolt,
+  onCrankDynamo,
+  onDropPing,
 }) => {
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
   const stickTouchIdRef = useRef<number | null>(null);
@@ -168,22 +182,94 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           />
         </div>
 
-        <button
-          type="button"
-          aria-label="Toggle Sprint"
-          onClick={() => setSprintLocked((v) => !v)}
-          className={`w-11 h-11 rounded-sm border flex items-center justify-center cursor-pointer transition-colors ${
-            sprintLocked
-              ? 'bg-[#d49b2a] border-[#f4cb73] text-[#0b0d0e]'
-              : 'bg-[#0e1112]/88 border-white/20 text-[#d5dad6]'
-          }`}
-        >
-          <Zap className="w-4 h-4" />
-        </button>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Hand-Crank Dynamo Flashlight"
+              onClick={onCrankDynamo}
+              className="w-10 h-10 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#f5d27a] flex items-center justify-center cursor-pointer"
+            >
+              <RotateCw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Drop 3D Tactical Ping"
+              onClick={onDropPing}
+              className="w-10 h-10 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#fef08a] flex items-center justify-center cursor-pointer"
+            >
+              <Crosshair className="w-4 h-4" />
+            </button>
+          </div>
+          <button
+            type="button"
+            aria-label="Toggle Sprint"
+            onClick={() => setSprintLocked((v) => !v)}
+            className={`w-11 h-11 rounded-sm border flex items-center justify-center cursor-pointer transition-colors ${
+              sprintLocked
+                ? 'bg-[#d49b2a] border-[#f4cb73] text-[#0b0d0e]'
+                : 'bg-[#0e1112]/88 border-white/20 text-[#d5dad6]'
+            }`}
+          >
+            <Zap className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Right-side ergonomic tactical touch action cluster (>= 44x44px hitboxes) */}
-      <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2.5 pointer-events-auto">
+      <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2 pointer-events-auto">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Throw Steel Bolt"
+            onClick={onThrowBolt}
+            className="min-w-[44px] h-10 px-2 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#9ce5f5] flex items-center justify-center gap-1 text-xs font-mono-tech font-bold cursor-pointer"
+          >
+            <Disc className="w-3.5 h-3.5" />
+            <span>{hud.boltCooldownSec > 0.05 ? Math.ceil(hud.boltCooldownSec) : '∞'}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Toggle GP-5 Gas Mask"
+            onClick={onToggleGasMask}
+            className={`min-w-[44px] h-10 px-2 rounded-sm border flex items-center justify-center gap-1 text-xs font-mono-tech font-bold cursor-pointer ${
+              hud.gasMask.equipped
+                ? 'bg-[#11281d]/95 border-[#46c97d] text-[#86efac]'
+                : 'bg-[#0e1112]/88 border-white/20 text-[#dce0dc]'
+            }`}
+          >
+            <Wind className="w-3.5 h-3.5" />
+            <span>{Math.round(hud.gasMask.filterPct)}%</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Throw Lure Flare"
+            onClick={onThrowFlare}
+            className="min-w-[44px] h-10 px-2 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#fb923c] flex items-center justify-center gap-1 text-xs font-mono-tech font-bold cursor-pointer"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>{hud.tactical.flares}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Deploy Acoustic Decoy"
+            onClick={onDeployDecoy}
+            className="min-w-[44px] h-10 px-2 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#6ee7b7] flex items-center justify-center gap-1 text-xs font-mono-tech font-bold cursor-pointer"
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>{hud.tactical.decoys}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Weld Closed Door"
+            onClick={onWeldDoor}
+            className="min-w-[44px] h-10 px-2 rounded-sm bg-[#0e1112]/88 border border-white/20 text-[#f5d27a] flex items-center justify-center gap-1 text-xs font-mono-tech font-bold cursor-pointer"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>{hud.tactical.doorWelders}</span>
+          </button>
+        </div>
+
         <div className="flex items-center gap-2">
           <button
             type="button"

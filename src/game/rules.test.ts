@@ -30,8 +30,8 @@ test('each escape mode has 3 distinct vehicle recipes plus medical and breaching
     const medRecipes = list.filter((r) => r.category === 'medical');
     const toolRecipes = list.filter((r) => r.category === 'tool');
     assert.equal(escapeRecipes.length, 3);
-    assert.equal(medRecipes.length, 2);
-    assert.equal(toolRecipes.length, 2);
+    assert.equal(medRecipes.length, 3);
+    assert.equal(toolRecipes.length, 3);
     assert.deepEqual(
       escapeRecipes.map((r) => r.id),
       ESCAPE_MODE_INFO[mode].requiredParts,

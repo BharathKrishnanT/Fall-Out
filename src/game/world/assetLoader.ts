@@ -558,7 +558,6 @@ interface CachedTemplate {
 }
 
 export class ImportedAssetManager {
-  private loader = new GLTFLoader();
   private templates = new Map<ImportedAssetId, CachedTemplate>();
   private spawnedGroup = new THREE.Group();
   private spawnedMaterials: THREE.Material[] = [];
@@ -602,14 +601,54 @@ export class ImportedAssetManager {
     return colliders;
   }
 
+  private async loadGltfWithRetry(url: string, maxAttempts = 3) {
+    const slashIdx = url.lastIndexOf('/');
+    const resourceDir = slashIdx >= 0 ? url.slice(0, slashIdx + 1) : '';
+    let lastErr: unknown = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (this.disposed) return null;
+      const failedResources: string[] = [];
+      const manager = new THREE.LoadingManager();
+      manager.onError = (failedUrl) => {
+        failedResources.push(failedUrl);
+      };
+      const loader = new GLTFLoader(manager);
+      if (resourceDir) {
+        loader.setResourcePath(resourceDir);
+      }
+
+      try {
+        const gltf = await loader.loadAsync(url);
+        if (this.disposed) return null;
+        if (failedResources.length > 0 && attempt < maxAttempts) {
+          for (const badUrl of failedResources) {
+            THREE.Cache.remove(badUrl);
+          }
+          await new Promise((r) => setTimeout(r, 250 * attempt));
+          continue;
+        }
+        return gltf;
+      } catch (err) {
+        lastErr = err;
+        THREE.Cache.remove(url);
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 250 * attempt));
+        }
+      }
+    }
+
+    throw lastErr ?? new Error(`Failed to load ${url}`);
+  }
+
   private async loadTemplate(assetId: ImportedAssetId, maxAniso: number): Promise<CachedTemplate | null> {
     const existing = this.templates.get(assetId);
     if (existing) return existing;
 
     const spec = IMPORTED_ASSET_MANIFEST[assetId];
     try {
-      const gltf = await this.loader.loadAsync(spec.url);
-      if (this.disposed) return null;
+      const gltf = await this.loadGltfWithRetry(spec.url);
+      if (!gltf || this.disposed) return null;
 
       const root = gltf.scene;
       root.updateMatrixWorld(true);
@@ -689,7 +728,19 @@ export class ImportedAssetManager {
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const uniqueIds = Array.from(new Set(placements.map((p) => p.assetId)));
 
-    await Promise.all(uniqueIds.map((id) => this.loadTemplate(id, maxAniso)));
+    // Bounded concurrency pool (3 models at a time) prevents 100+ simultaneous HTTP texture fetches
+    // from saturating browser/proxy sockets and triggering GLTFLoader texture failures.
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(CONCURRENCY, uniqueIds.length) }, async () => {
+      while (cursor < uniqueIds.length && !this.disposed) {
+        const nextId = uniqueIds[cursor++];
+        if (nextId) {
+          await this.loadTemplate(nextId, maxAniso);
+        }
+      }
+    });
+    await Promise.all(workers);
     if (this.disposed) return 0;
 
     // Group placements by assetId and render each photogrammetry asset via GPU InstancedMesh

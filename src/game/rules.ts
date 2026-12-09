@@ -263,6 +263,13 @@ export const RECIPES: Recipe[] = [
     description: 'Extends survival countdown by +90s and flushes 45% radiation poisoning.',
     ingredients: { iodine_vial: 1, antiseptic: 1 },
   },
+  {
+    id: 'psy_block',
+    name: 'Psy-Block Stabilizer Pills',
+    category: 'medical',
+    description: 'Restores +55% Psy-Stability and disperses active phantom hallucinations ([6]).',
+    ingredients: { iodine_vial: 1, bandage_roll: 1 },
+  },
   // Breaching tool recipes (also scavengeable indoors!)
   {
     id: 'bolt_cutters',
@@ -277,6 +284,49 @@ export const RECIPES: Recipe[] = [
     category: 'tool',
     description: 'Breaches heavy Soviet armored safes containing rare extraction assemblies.',
     ingredients: { battery_pack: 1, fuel_cell: 1, welding_rod: 1 },
+  },
+  {
+    id: 'veles_detector',
+    name: 'Veles Artifact Radar Scope',
+    category: 'tool',
+    description: 'Upgrades your handheld Echo clicker to a 42m phosphor scope tracking artifacts, sleepers & cores ([H]).',
+    ingredients: { circuit_board: 1, battery_pack: 1, copper_wire: 1 },
+  },
+  {
+    id: 'repair_kit',
+    name: 'Field Maintenance Kit',
+    category: 'tactical',
+    description: 'Restores Flashlight dynamo, GP-5 mask seals & breaching tool condition to 100% in the field ([7]).',
+    ingredients: { steel_plate: 1, copper_wire: 1 },
+  },
+  // Tactical defense & distraction gear (Craftable at the Workshop)
+  {
+    id: 'tactical_flare',
+    name: 'Magnesium Lure Flare',
+    category: 'tactical',
+    description: 'Throwable thermal flare that lures nearby anomalies away from buildings and breakers for 12s.',
+    ingredients: { fuel_cell: 1, copper_wire: 1 },
+  },
+  {
+    id: 'acoustic_decoy',
+    name: 'Soviet Acoustic Decoy',
+    category: 'tactical',
+    description: 'Deployable high-frequency radio emitter that draws creatures within 46m for 16s.',
+    ingredients: { battery_pack: 1, copper_wire: 1, circuit_board: 1 },
+  },
+  {
+    id: 'door_welder',
+    name: 'Arc Door Welder Charge',
+    category: 'tactical',
+    description: 'Welds a closed steel door shut so even the Flayed Goliath needs 4 heavy slams to breach it.',
+    ingredients: { welding_rod: 1, steel_plate: 1 },
+  },
+  {
+    id: 'charcoal_filter',
+    name: 'GP-5 Charcoal Filter',
+    category: 'tactical',
+    description: 'Replaceable Soviet gas mask canister restoring 100% filtration (-42% radiation drain while sealed).',
+    ingredients: { iodine_vial: 1, lead_sheet: 1 },
   },
 ];
 
@@ -394,7 +444,13 @@ export function canOpenContainer(
 }
 
 export function getRecipesForMode(escapeMode: EscapeMode): Recipe[] {
-  return RECIPES.filter((r) => r.category === 'medical' || r.category === 'tool' || r.escapeMode === escapeMode);
+  return RECIPES.filter(
+    (r) =>
+      r.category === 'medical' ||
+      r.category === 'tool' ||
+      r.category === 'tactical' ||
+      r.escapeMode === escapeMode,
+  );
 }
 
 export function canCraftRecipe(recipe: Recipe, inventory: InventoryMap): boolean {

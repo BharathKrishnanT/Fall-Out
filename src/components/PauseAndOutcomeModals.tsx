@@ -1,13 +1,17 @@
 import React from 'react';
-import { Home, Play, RotateCcw, ShieldCheck, Skull, SlidersHorizontal, Trophy } from 'lucide-react';
-import type { GameHudSnapshot } from '../game/types';
+import { Award, CheckCircle2, Coins, Home, Play, RotateCcw, ShieldCheck, Skull, SlidersHorizontal, Trophy } from 'lucide-react';
+import type { BadgeId, GameHudSnapshot } from '../game/types';
 import { ESCAPE_MODE_INFO, formatClock } from '../game/rules';
+import { BADGE_LIST, BADGE_META } from '../game/immersionSystems';
 import type { CareerProfile } from '../game/saveSystem';
+import { BlackBoxMap } from './BlackBoxMap';
 
 interface ModalProps {
   hud: GameHudSnapshot;
   career: CareerProfile;
   isNewRecord: boolean;
+  newlyEarnedBadges: BadgeId[];
+  lastCreditsEarned: number;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
@@ -18,6 +22,8 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
   hud,
   career,
   isNewRecord,
+  newlyEarnedBadges,
+  lastCreditsEarned,
   onResume,
   onRestart,
   onReturnTitle,
@@ -88,6 +94,7 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
   }
 
   const isVictory = hud.phase === 'victory';
+  const newlySet = new Set(newlyEarnedBadges);
 
   return (
     <div className="fixed inset-0 z-30 bg-[#07090a]/88 flex items-center justify-center p-4 safe-area-inset">
@@ -95,17 +102,17 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={isVictory ? 'Extraction Successful' : 'Mission Failed'}
-        className="w-full max-w-md bg-[#111415] border border-white/15 rounded-sm p-6 space-y-5"
+        className="w-full max-w-xl max-h-[92vh] overflow-y-auto bg-[#111415] border border-white/15 rounded-sm p-4 space-y-3"
       >
         <div className="flex items-start gap-3">
           {isVictory ? (
-            <ShieldCheck className="w-8 h-8 text-[#52d68a] shrink-0 mt-0.5" />
+            <ShieldCheck className="w-7 h-7 text-[#52d68a] shrink-0 mt-0.5" />
           ) : (
-            <Skull className="w-8 h-8 text-[#ef5348] shrink-0 mt-0.5" />
+            <Skull className="w-7 h-7 text-[#ef5348] shrink-0 mt-0.5" />
           )}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display text-3xl font-bold tracking-wide text-[#f2f4ef]">
+              <h2 className="font-display text-2xl font-bold tracking-wide text-[#f2f4ef]">
                 {isVictory ? 'Zone Escaped' : 'Lost to Sector 4'}
               </h2>
               {isVictory && isNewRecord && (
@@ -115,7 +122,7 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#b0b7b2] mt-1">
+            <p className="text-xs text-[#b0b7b2] mt-0.5">
               {isVictory
                 ? `Successfully evacuated via ${routeInfo.vehicleName}.`
                 : hud.causeOfDeath || 'Fatal exposure inside the Chernobyl Exclusion Zone.'}
@@ -123,7 +130,7 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 border-y border-white/10 py-4 text-center">
+        <div className="grid grid-cols-3 gap-2 border-y border-white/10 py-2 text-center">
           <div>
             <div className="text-[11px] text-[#8f9691]">Elapsed</div>
             <div className="font-mono-tech text-lg font-bold text-[#f2f4ef]">
@@ -139,6 +146,84 @@ export const PauseAndOutcomeModals: React.FC<ModalProps> = ({
             <div className="font-mono-tech text-lg font-bold text-[#3ec2e0]">
               {hud.installedParts.length}/3
             </div>
+          </div>
+        </div>
+
+        {/* Post-Run Black Box Tactical Path Replay Map */}
+        <BlackBoxMap blackBox={hud.blackBox} escapeMode={hud.escapeMode} />
+
+        {/* Extraction Credits, Contraband Greed Multiplier & Side Contracts */}
+        <div className="bg-[#0d1112] border border-[#d49b2a]/30 rounded-sm p-2.5 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-mono-tech">
+            <span className="flex items-center gap-1.5 text-[#fcd34d] font-bold">
+              <Coins className="w-3.5 h-3.5" />
+              +{lastCreditsEarned} CR EARNED (BALANCE: {career.extractionCredits} CR)
+            </span>
+            <span className="text-[#9ce5f5] tabular-nums">
+              Contraband: {hud.encumbrance.contrabandCount}/{hud.encumbrance.totalContrabandInSector} (
+              {hud.encumbrance.greedMultiplier.toFixed(2)}x)
+            </span>
+          </div>
+          {hud.contracts.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              {hud.contracts.map((c) => (
+                <div
+                  key={c.id}
+                  className={`px-2 py-1 border rounded-sm font-mono-tech text-[10px] ${
+                    c.completed
+                      ? 'bg-[#11241a] border-[#46c97d]/55 text-[#bbf7d0]'
+                      : c.failed
+                        ? 'bg-[#221111] border-[#ef5348]/40 text-[#fca5a5]'
+                        : 'bg-[#121617] border-white/8 text-[#8f9691]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 font-bold">
+                    <span className="truncate">{c.title}</span>
+                    {c.completed && <CheckCircle2 className="w-3 h-3 shrink-0 text-[#4ade80]" />}
+                  </div>
+                  <div className="text-[9px] opacity-80">+{c.rewardCredits} CR</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Liquidator Badges Earned & Career Progress */}
+        <div
+          data-testid="debrief-badges"
+          className="bg-[#0d1112] border border-white/10 rounded-sm p-2.5 space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono-tech">
+            <span className="flex items-center gap-1.5 text-[#f5d27a] font-semibold">
+              <Award className="w-3.5 h-3.5" />
+              LIQUIDATOR BADGES ({career.unlockedBadges.length}/{BADGE_LIST.length})
+            </span>
+            {newlyEarnedBadges.length > 0 && (
+              <span className="text-[#52d68a] font-bold">+{newlyEarnedBadges.length} EARNED THIS RUN</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            {BADGE_LIST.map((badgeId) => {
+              const meta = BADGE_META[badgeId];
+              const unlocked = career.unlockedBadges.includes(badgeId) || newlySet.has(badgeId);
+              const isNew = newlySet.has(badgeId);
+              return (
+                <div
+                  key={badgeId}
+                  title={meta.description}
+                  className={`px-2 py-1 rounded-sm border text-[10px] transition-colors ${
+                    isNew
+                      ? 'bg-[#2a210f] border-[#d49b2a] text-[#fde68a]'
+                      : unlocked
+                        ? 'bg-[#132018] border-[#46c97d]/45 text-[#b7f3ce]'
+                        : 'bg-[#121617] border-white/6 text-[#68706b]'
+                  }`}
+                >
+                  <div className="font-mono-tech font-bold truncate">{meta.shortLabel}</div>
+                  <div className="text-[9px] opacity-80 truncate">{meta.label}</div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

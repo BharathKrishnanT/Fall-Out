@@ -1,14 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { io, type Socket } from 'socket.io-client';
 import type {
+  BadgeId,
   ChatMessage,
   CraftedItemId,
   EscapeMode,
   GameHudSnapshot,
   PlayMode,
   RemotePlayerState,
+  RunConfig,
+  TacticalPing,
   WeatherType,
 } from './game/types';
+import {
+  createInitialBlackBoxTelemetry,
+  createInitialBlowoutState,
+  evaluateEarnedBadges,
+} from './game/immersionSystems';
+import {
+  createInitialBandageState,
+  createInitialFieldRadioState,
+} from './game/zoneDepthSystems';
+import {
+  computeEncumbranceState,
+  computeRunCreditsEarned,
+  createInitialAdaptiveStalkerState,
+  createInitialBioScanVaults,
+  createInitialCctvFeeds,
+  createInitialDetectorState,
+  createInitialGearWearState,
+  createInitialOperatorRigState,
+  createInitialPsySanityState,
+  createInitialSleeperSummary,
+  evaluateSideContracts,
+} from './game/peerHorrorSystems';
+import {
+  CREDITS_PER_MUTANT_KILL,
+  buildWeaponsHudSnapshot,
+  createInitialArsenalState,
+} from './game/firearms';
 import {
   DEFAULT_RADIATION_TIME_SEC,
   computeProximityReception,
@@ -16,6 +47,26 @@ import {
   createInitialTools,
   createInitialVitals,
 } from './game/rules';
+import {
+  DEFAULT_RUN_CONFIG,
+  createInitialTacticalInventory,
+  getDailyRunPreset,
+} from './game/tacticalAndModes';
+import {
+  createInitialGasMask,
+  createInitialStealthState,
+} from './game/operatorAndSurvival';
+import {
+  auth,
+  deriveOperatorCallsign,
+  signInWithGoogle,
+  signOutOperator,
+} from './game/firebase';
+import {
+  pushCareerToCloud,
+  submitLeaderboardRun,
+  syncCareerWithCloud,
+} from './game/cloudSync';
 import { ChernobylEngine } from './game/world/ChernobylEngine';
 import { ProximityVoiceManager } from './game/voice';
 import {
@@ -25,8 +76,10 @@ import {
 } from './game/settings';
 import {
   loadCareerProfile,
+  purchaseCareerUpgrade,
   recordRunOutcome,
   saveCareerProfile,
+  unlockLoreEntry,
   type CareerProfile,
 } from './game/saveSystem';
 import {
@@ -44,8 +97,14 @@ import { GenieReconModal } from './components/GenieReconModal';
 import { FinalCutsceneOverlay } from './components/FinalCutsceneOverlay';
 import { PauseAndOutcomeModals } from './components/PauseAndOutcomeModals';
 import { SettingsModal } from './components/SettingsModal';
+import { LoreArchiveModal } from './components/LoreArchiveModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
 import { MobileTouchControls } from './components/MobileTouchControls';
+import { RadioTunerModal } from './components/RadioTunerModal';
+import { CctvTerminalModal } from './components/CctvTerminalModal';
+import { CareerArmoryModal } from './components/CareerArmoryModal';
 
 const INITIAL_HUD: GameHudSnapshot = {
   phase: 'title',
@@ -80,6 +139,59 @@ const INITIAL_HUD: GameHudSnapshot = {
   endingCutsceneProgress: 0,
   nearCraftingWorkshop: false,
   workshopDistanceMeters: 14,
+  difficulty: 'standard',
+  mutators: [],
+  dailyDate: null,
+  operatorClass: 'engineer',
+  gasMask: createInitialGasMask('engineer'),
+  stealth: createInitialStealthState(),
+  activeMinigame: null,
+  boltCooldownSec: 0,
+  tactical: createInitialTacticalInventory('standard'),
+  escalationPhase: 0,
+  escalationLabel: 'PHASE 0 · DORMANT PATROL',
+  surgeTimeLeft: 0,
+  holdout: null,
+  radar: {
+    playerX: 0,
+    playerZ: 26,
+    playerYaw: 0,
+    maxRange: 74,
+    blips: [],
+  },
+  loreFoundInRun: 0,
+  gamepadConnected: false,
+  blowout: createInitialBlowoutState(),
+  dynamoCooldownSec: 0,
+  activePings: [],
+  blackBox: createInitialBlackBoxTelemetry(),
+  indoorLightsPowered: 0,
+  paBroadcast: null,
+  nearestShelter: null,
+  ownedArtifacts: [],
+  equippedArtifacts: [],
+  gridPowerMode: 'floodlights',
+  radio: createInitialFieldRadioState(),
+  bandage: createInitialBandageState(),
+  mimicAlertActive: false,
+  adaptiveAi: createInitialAdaptiveStalkerState(),
+  psy: createInitialPsySanityState(1),
+  rig: createInitialOperatorRigState('engineer', []),
+  detector: createInitialDetectorState('echo'),
+  encumbrance: computeEncumbranceState({
+    craftedPartsCount: 0,
+    contrabandCount: 0,
+    salvageCount: 0,
+    hasHeavyHarness: false,
+  }),
+  bioScans: createInitialBioScanVaults(),
+  sleepers: createInitialSleeperSummary(),
+  layoutVariant: 'standard_grid',
+  contracts: [],
+  gearWear: createInitialGearWearState(false),
+  cctvFeeds: createInitialCctvFeeds(),
+  nearSecurityDesk: false,
+  weapons: buildWeaponsHudSnapshot(createInitialArsenalState(), 4, 4),
 };
 
 interface SerializedRoomPayload {
@@ -101,13 +213,31 @@ export default function App() {
   const [userSettings, setUserSettings] = useState<UserSettings>(() => loadUserSettings());
   const [career, setCareer] = useState<CareerProfile>(() => loadCareerProfile());
   const [isNewRecord, setIsNewRecord] = useState(false);
+  const [newlyEarnedBadges, setNewlyEarnedBadges] = useState<BadgeId[]>([]);
+  const [lastCreditsEarned, setLastCreditsEarned] = useState(0);
   const [playMode, setPlayMode] = useState<PlayMode>(() => loadCareerProfile().lastPlayMode);
   const [escapeMode, setEscapeMode] = useState<EscapeMode>(() => loadCareerProfile().lastEscapeMode);
+  const [runConfig, setRunConfig] = useState<RunConfig>(() => {
+    const initial = loadCareerProfile();
+    return {
+      ...DEFAULT_RUN_CONFIG,
+      difficulty: initial.lastDifficulty,
+      operatorClass: initial.lastOperatorClass,
+    };
+  });
   const [fillWithBots, setFillWithBots] = useState(true);
   const [craftingOpen, setCraftingOpen] = useState(false);
+  const [radarOpen, setRadarOpen] = useState(false);
+  const [radioOpen, setRadioOpen] = useState(false);
+  const [cctvOpen, setCctvOpen] = useState(false);
+  const [armoryOpen, setArmoryOpen] = useState(false);
+  const [loreArchiveOpen, setLoreArchiveOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [genieOpen, setGenieOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [signedInUser, setSignedInUser] = useState<{ uid: string; callsign: string } | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<string | null>(null);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [mobilePromptDismissed, setMobilePromptDismissed] = useState(false);
   const [mobileEnv, setMobileEnv] = useState<MobileEnvSnapshot>(() => {
@@ -128,11 +258,62 @@ export default function App() {
   const roomCodeRef = useRef<string | null>(null);
   const playModeRef = useRef<PlayMode>(playMode);
   const escapeModeRef = useRef<EscapeMode>(escapeMode);
+  const runConfigRef = useRef<RunConfig>(runConfig);
   const fillWithBotsRef = useRef(true);
   const userSettingsRef = useRef<UserSettings>(userSettings);
+  const careerRef = useRef<CareerProfile>(career);
+  const signedInUserRef = useRef<{ uid: string; callsign: string } | null>(null);
   const lastRecordedPhaseRef = useRef<string>('title');
 
   const mobileEval = evaluateMobilePrompt(mobileEnv);
+
+  useEffect(() => {
+    careerRef.current = career;
+  }, [career]);
+
+  useEffect(() => {
+    signedInUserRef.current = signedInUser;
+  }, [signedInUser]);
+
+  // Firebase Auth listener -> lossless cross-device Career & Lore sync
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        setSignedInUser(null);
+        setCloudSyncStatus(null);
+        return;
+      }
+      const callsign = deriveOperatorCallsign(user);
+      setSignedInUser({ uid: user.uid, callsign });
+      setCloudSyncStatus('Syncing...');
+      void syncCareerWithCloud(user.uid, callsign, careerRef.current)
+        .then((merged) => {
+          const saved = saveCareerProfile(merged);
+          setCareer(saved);
+          setCloudSyncStatus('Cloud Synced');
+        })
+        .catch(() => {
+          setCloudSyncStatus('Local Only');
+        });
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSignInGoogle = useCallback(async () => {
+    try {
+      await signInWithGoogle();
+    } catch {
+      // User dismissed sign-in popup or offline
+    }
+  }, []);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    try {
+      await signOutOperator();
+    } catch {
+      // Ignore sign-out errors
+    }
+  }, []);
 
   const syncMobileEnv = useCallback(
     (dismissedOverride?: boolean) => {
@@ -173,7 +354,7 @@ export default function App() {
     document.body.dataset.state = mapped;
   }, [hud.phase]);
 
-  // Persist run outcome to local career profile once per completion
+  // Persist run outcome to local career profile + Firestore Cloud & Leaderboard once per completion
   useEffect(() => {
     const prev = lastRecordedPhaseRef.current;
     lastRecordedPhaseRef.current = hud.phase;
@@ -183,21 +364,95 @@ export default function App() {
       prev !== 'gameover'
     ) {
       const breakersRepaired = hud.breakers.filter(Boolean).length;
+      const finalContracts = evaluateSideContracts(hud.contracts, {
+        lockerHides: hud.blackBox.lockerHides,
+        contrabandCount: hud.encumbrance.contrabandCount,
+        bioScansCompleted: hud.bioScans.filter((b) => b.completed).length,
+        psyStability: hud.psy.stability,
+        sleepersWoken: hud.sleepers.wokenThisRun,
+        ownedArtifactsCount: hud.ownedArtifacts.length,
+        victory: hud.phase === 'victory',
+      });
+      const earnedCredits =
+        computeRunCreditsEarned({
+          victory: hud.phase === 'victory',
+          difficulty: hud.difficulty,
+          breakersRepaired,
+          contrabandCount: hud.encumbrance.contrabandCount,
+          completedContracts: finalContracts,
+        }) +
+        hud.weapons.mutantsKilled * CREDITS_PER_MUTANT_KILL;
+      setLastCreditsEarned(earnedCredits);
       setCareer((current) => {
+        const earned = evaluateEarnedBadges({
+          victory: hud.phase === 'victory',
+          difficulty: hud.difficulty,
+          elapsedSec: hud.elapsedSec,
+          hitsTaken: hud.blackBox.hitsTaken,
+          electroStuns: hud.blackBox.electroStuns,
+          blowoutsSurvived: hud.blackBox.blowoutsSurvived,
+          totalUnlockedLore: current.unlockedLoreIds.length,
+        });
+        setNewlyEarnedBadges(earned);
         const { nextProfile, isNewRecord: nextRecord } = recordRunOutcome(current, {
           victory: hud.phase === 'victory',
           escapeMode: hud.escapeMode,
           playMode: hud.playMode,
           elapsedSec: hud.elapsedSec,
           breakersRepaired,
+          difficulty: hud.difficulty,
+          mutators: hud.mutators,
+          dailyDate: hud.dailyDate,
+          operatorClass: hud.operatorClass,
+          earnedBadges: earned,
+          creditsEarned: earnedCredits,
         });
         setIsNewRecord(nextRecord);
-        return saveCareerProfile(nextProfile);
+        const saved = saveCareerProfile(nextProfile);
+        const cloudUser = signedInUserRef.current;
+        if (cloudUser) {
+          void pushCareerToCloud(cloudUser.uid, cloudUser.callsign, saved).catch(() => {});
+          if (hud.phase === 'victory') {
+            void submitLeaderboardRun({
+              uid: cloudUser.uid,
+              callsign: cloudUser.callsign,
+              escapeMode: hud.escapeMode,
+              difficulty: hud.difficulty,
+              operatorClass: hud.operatorClass,
+              mutators: hud.mutators,
+              dailyDate: hud.dailyDate,
+              escapeTimeSec: hud.elapsedSec,
+              loreFoundCount: hud.loreFoundInRun,
+              badges: saved.unlockedBadges,
+            }).catch(() => {});
+          }
+        }
+        return saved;
       });
     } else if (hud.phase === 'playing' || hud.phase === 'title') {
       setIsNewRecord(false);
+      setNewlyEarnedBadges([]);
+      setLastCreditsEarned(0);
     }
-  }, [hud.phase, hud.breakers, hud.escapeMode, hud.playMode, hud.elapsedSec]);
+  }, [
+    hud.phase,
+    hud.breakers,
+    hud.escapeMode,
+    hud.playMode,
+    hud.elapsedSec,
+    hud.difficulty,
+    hud.mutators,
+    hud.dailyDate,
+    hud.operatorClass,
+    hud.loreFoundInRun,
+    hud.blackBox,
+    hud.contracts,
+    hud.encumbrance.contrabandCount,
+    hud.bioScans,
+    hud.psy.stability,
+    hud.sleepers.wokenThisRun,
+    hud.ownedArtifacts.length,
+  ]);
 
   useEffect(() => {
     userSettingsRef.current = userSettings;
@@ -247,6 +502,10 @@ export default function App() {
   useEffect(() => {
     escapeModeRef.current = escapeMode;
   }, [escapeMode]);
+
+  useEffect(() => {
+    runConfigRef.current = runConfig;
+  }, [runConfig]);
 
   useEffect(() => {
     fillWithBotsRef.current = fillWithBots;
@@ -316,6 +575,48 @@ export default function App() {
       onContextStatusChange: (lost) => {
         setWebglContextLost(lost);
       },
+      onLoreCollected: (loreId) => {
+        setCareer((current) => {
+          const { nextProfile, newlyUnlocked } = unlockLoreEntry(current, loreId);
+          if (!newlyUnlocked) return current;
+          const saved = saveCareerProfile(nextProfile);
+          const cloudUser = signedInUserRef.current;
+          if (cloudUser) {
+            void pushCareerToCloud(cloudUser.uid, cloudUser.callsign, saved).catch(() => {});
+          }
+          return saved;
+        });
+      },
+      onToggleRadar: () => {
+        setRadarOpen((v) => !v);
+      },
+      onToggleCctv: () => {
+        setCctvOpen((v) => !v);
+      },
+      onTogglePause: () => {
+        if (engineRef.current) {
+          engineRef.current.setPhase('paused');
+        }
+      },
+      onTacticalPing: (ping) => {
+        if (socketRef.current?.connected && roomCodeRef.current) {
+          socketRef.current.emit('tactical:ping', ping);
+        }
+      },
+      onMimicChat: (senderName, text, distanceMeters) => {
+        appendChat({
+          id: `mimic-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          senderId: 'mimic_anomaly',
+          senderName,
+          text,
+          channel: 'proximity',
+          reception: 'faint',
+          distanceMeters,
+          isBot: true,
+          isMimic: true,
+          timestamp: Date.now(),
+        });
+      },
     });
 
     engine.applyUserSettings(userSettingsRef.current);
@@ -333,7 +634,15 @@ export default function App() {
         playParam === 'solo' || playParam === 'multiplayer' ? playParam : 'bots';
       setPlayMode(startPlay);
       setEscapeMode(startEscape);
-      engine.resetSimulation(startPlay, startEscape, null, true, 1);
+      engine.resetSimulation(
+        startPlay,
+        startEscape,
+        null,
+        true,
+        1,
+        runConfigRef.current,
+        careerRef.current.unlockedUpgrades,
+      );
       if (viewParam === '3p') {
         engine.setCameraMode('third_person');
       }
@@ -348,6 +657,9 @@ export default function App() {
         engine.startEndingCutscene(endingParam);
       } else {
         engine.setPhase('playing');
+        if (params.get('locker_test') === '1') {
+          engine.positionAtLockerForTest('locker_workshop');
+        }
       }
     }
 
@@ -407,6 +719,7 @@ export default function App() {
       setMpModalOpen(false);
       setGenieOpen(false);
       setCraftingOpen(false);
+      setRadioOpen(false);
       setChatMessages([]);
       setPlayMode('multiplayer');
       setEscapeMode(room.escapeMode);
@@ -419,6 +732,8 @@ export default function App() {
         room.code,
         nextFill,
         room.players.length,
+        runConfigRef.current,
+        careerRef.current.unlockedUpgrades,
       );
       room.players.forEach((p) => {
         if (p.id !== socket.id) {
@@ -473,6 +788,10 @@ export default function App() {
       },
     );
 
+    socket.on('tactical:ping', (ping: TacticalPing) => {
+      engineRef.current?.receiveRemotePing(ping);
+    });
+
     return socket;
   }, [appendChat]);
 
@@ -500,6 +819,16 @@ export default function App() {
     }
   }, []);
 
+  const handleApplyDailyRun = useCallback(() => {
+    const preset = getDailyRunPreset();
+    setEscapeMode(preset.escapeMode);
+    setRunConfig((prev) => ({
+      ...preset.runConfig,
+      operatorClass: prev.operatorClass ?? 'engineer',
+    }));
+    engineRef.current?.previewEscapeMode(preset.escapeMode);
+  }, []);
+
   const launchLocalSimulation = useCallback(
     (
       nextPlayMode: PlayMode,
@@ -510,7 +839,12 @@ export default function App() {
     ) => {
       setMpModalOpen(false);
       setGenieOpen(false);
+      setLoreArchiveOpen(false);
+      setLeaderboardOpen(false);
       setCraftingOpen(false);
+      setRadioOpen(false);
+      setCctvOpen(false);
+      setArmoryOpen(false);
       setChatMessages([]);
       engineRef.current?.resetSimulation(
         nextPlayMode,
@@ -518,6 +852,8 @@ export default function App() {
         nextRoomCode,
         nextFillBots,
         humanCount,
+        runConfigRef.current,
+        careerRef.current.unlockedUpgrades,
       );
       engineRef.current?.setPhase('cutscene');
     },
@@ -591,6 +927,8 @@ export default function App() {
 
   const handleRestart = useCallback(() => {
     setCraftingOpen(false);
+    setRadioOpen(false);
+    setCctvOpen(false);
     setChatMessages([]);
     engineRef.current?.resetSimulation(
       playMode,
@@ -598,12 +936,16 @@ export default function App() {
       roomCode,
       fillWithBots,
       Math.max(1, roomPlayers.length),
+      runConfig,
+      careerRef.current.unlockedUpgrades,
     );
     engineRef.current?.setPhase('playing');
-  }, [playMode, escapeMode, roomCode, fillWithBots, roomPlayers.length]);
+  }, [playMode, escapeMode, roomCode, fillWithBots, roomPlayers.length, runConfig]);
 
   const handleReturnTitle = useCallback(() => {
     setCraftingOpen(false);
+    setRadioOpen(false);
+    setCctvOpen(false);
     engineRef.current?.setPhase('title');
   }, []);
 
@@ -664,7 +1006,8 @@ export default function App() {
     }
   }, [craftingOpen, hud.phase, hud.nearCraftingWorkshop]);
 
-  // Global keyboard shortcuts for Pause [Esc/P], Workshop [C] (only inside workshop), Mute [M], Voice [V]
+  // Global keyboard shortcuts: Pause [Esc/P], Workshop [K], Tactical Radar [Tab/M], Mute [U], Voice [N]
+  // Note: [C] Crouch Stealth and [V] GP-5 Gas Mask are handled directly by ChernobylEngine.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -677,12 +1020,36 @@ export default function App() {
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (leaderboardOpen) {
+          setLeaderboardOpen(false);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
         }
+        if (loreArchiveOpen) {
+          setLoreArchiveOpen(false);
+          return;
+        }
         if (craftingOpen) {
           setCraftingOpen(false);
+          return;
+        }
+        if (radioOpen) {
+          setRadioOpen(false);
+          return;
+        }
+        if (cctvOpen) {
+          setCctvOpen(false);
+          return;
+        }
+        if (armoryOpen) {
+          setArmoryOpen(false);
+          return;
+        }
+        if (hud.activeMinigame) {
+          engineRef.current?.cancelMinigame();
           return;
         }
         if (hud.phase === 'playing') {
@@ -690,17 +1057,35 @@ export default function App() {
         } else if (hud.phase === 'paused') {
           engineRef.current?.setPhase('playing');
         }
-      } else if (e.code === 'KeyC' && hud.phase === 'playing') {
+      } else if ((e.code === 'Tab' || e.code === 'KeyM') && hud.phase === 'playing') {
+        e.preventDefault();
+        setRadarOpen((v) => !v);
+      } else if (e.code === 'KeyK' && hud.phase === 'playing') {
         handleToggleCrafting();
-      } else if (e.code === 'KeyM' && hud.phase === 'playing') {
+      } else if (e.code === 'KeyU' && hud.phase === 'playing') {
         if (engineRef.current) setMuted(engineRef.current.toggleMute());
-      } else if (e.code === 'KeyV' && hud.phase === 'playing') {
+      } else if (e.code === 'KeyN' && hud.phase === 'playing') {
+        e.preventDefault();
+        setRadioOpen((v) => !v);
+      } else if (e.code === 'KeyY' && hud.phase === 'playing') {
         void handleToggleVoice();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, craftingOpen, settingsOpen, handleToggleCrafting, handleToggleVoice]);
+  }, [
+    hud.phase,
+    hud.activeMinigame,
+    craftingOpen,
+    radioOpen,
+    cctvOpen,
+    armoryOpen,
+    settingsOpen,
+    loreArchiveOpen,
+    leaderboardOpen,
+    handleToggleCrafting,
+    handleToggleVoice,
+  ]);
 
   const handleCreateRoom = (playerName: string, mode: EscapeMode) => {
     setMpError(null);
@@ -757,6 +1142,9 @@ export default function App() {
       data-phase={hud.phase}
       data-play-mode={hud.playMode}
       data-escape-mode={hud.escapeMode}
+      data-operator-class={hud.operatorClass}
+      data-gas-mask={hud.gasMask.equipped ? '1' : '0'}
+      data-crouched={hud.stealth.crouched ? '1' : '0'}
       data-player-x={hud.playerPos.x.toFixed(2)}
       data-player-z={hud.playerPos.z.toFixed(2)}
       data-player-yaw={hud.playerPos.yaw.toFixed(3)}
@@ -773,17 +1161,35 @@ export default function App() {
         <TitleScreen
           playMode={playMode}
           escapeMode={escapeMode}
+          runConfig={runConfig}
           roomCode={roomCode}
           fillWithBots={fillWithBots}
           connectedCount={roomPlayers.length}
           career={career}
-          modalOpen={settingsOpen || mpModalOpen || genieOpen || mobileEval.shouldShowPrompt}
+          signedInUser={signedInUser}
+          cloudSyncStatus={cloudSyncStatus}
+          modalOpen={
+            settingsOpen ||
+            loreArchiveOpen ||
+            leaderboardOpen ||
+            armoryOpen ||
+            mpModalOpen ||
+            genieOpen ||
+            mobileEval.shouldShowPrompt
+          }
           onSelectPlayMode={handleSelectPlayMode}
           onSelectEscapeMode={handleSelectEscapeMode}
+          onChangeRunConfig={setRunConfig}
+          onApplyDailyRun={handleApplyDailyRun}
           onStartMission={handleStartMission}
+          onSignIn={() => void handleSignInGoogle()}
+          onSignOut={() => void handleSignOutGoogle()}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
           onOpenMultiplayer={() => setMpModalOpen(true)}
           onOpenGenieRecon={() => setGenieOpen(true)}
+          onOpenLoreArchive={() => setLoreArchiveOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenArmory={() => setArmoryOpen(true)}
         />
       )}
 
@@ -804,11 +1210,21 @@ export default function App() {
           hud={hud}
           muted={muted}
           micActive={micActive}
+          radarOpen={radarOpen}
+          radioOpen={radioOpen}
           isFullscreen={mobileEnv.isFullscreen}
           isMobileTouch={mobileEval.shouldShowTouchControls}
           reducedFlash={userSettings.reducedFlash}
           chatMessages={chatMessages}
           onToggleCrafting={handleToggleCrafting}
+          onToggleRadar={() => setRadarOpen((v) => !v)}
+          onToggleRadio={() => setRadioOpen((v) => !v)}
+          onToggleCctv={() => setCctvOpen((v) => !v)}
+          onToggleDetector={() => engineRef.current?.toggleDetector()}
+          onActivateRig={() => engineRef.current?.activateOperatorRig()}
+          onUsePsyBlock={() => engineRef.current?.usePsyBlock()}
+          onUseMaintenanceKit={() => engineRef.current?.useMaintenanceKit()}
+          onToggleArtifact={(id) => engineRef.current?.toggleArtifactBelt(id)}
           onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
           onToggleVoice={() => void handleToggleVoice()}
           onToggleMute={() => {
@@ -818,17 +1234,33 @@ export default function App() {
           onPause={() => engineRef.current?.setPhase('paused')}
           onUseFirstAid={() => engineRef.current?.useFirstAidKit()}
           onUseAntiRad={() => engineRef.current?.useAntiRadMedicine()}
+          onThrowFlare={() => engineRef.current?.throwFlare()}
+          onDeployDecoy={() => engineRef.current?.deployAcousticDecoy()}
+          onWeldDoor={() => engineRef.current?.weldNearbyDoor()}
+          onToggleGasMask={() => engineRef.current?.toggleGasMask()}
+          onSwapFilter={() => engineRef.current?.swapGasMaskFilter()}
+          onThrowBolt={() => engineRef.current?.throwSteelBolt()}
+          onToggleCrouch={() => engineRef.current?.toggleCrouch()}
+          onCrankDynamo={() => engineRef.current?.crankDynamoFlashlight()}
+          onDropPing={(kind) => engineRef.current?.dropTacticalPing('You', kind)}
+          onCompleteMinigame={() => engineRef.current?.completeMinigame()}
+          onCancelMinigame={() => engineRef.current?.cancelMinigame()}
           onInteract={() => engineRef.current?.performInteract()}
           onCycleWeather={(w) => engineRef.current?.setWeather(w)}
           onSendChat={handleSendChat}
           onLockPointer={() => engineRef.current?.requestPointerLock()}
+          onFireWeapon={() => engineRef.current?.fireEquippedWeapon()}
+          onReloadWeapon={() => engineRef.current?.reloadEquippedWeapon()}
+          onSelectWeapon={(id) => engineRef.current?.selectFirearm(id)}
         />
       )}
 
       {hud.phase === 'playing' &&
         mobileEval.shouldShowTouchControls &&
         !craftingOpen &&
+        !radioOpen &&
         !settingsOpen &&
+        !hud.activeMinigame &&
         !mobileEval.shouldShowPrompt && (
           <MobileTouchControls
             hud={hud}
@@ -839,6 +1271,13 @@ export default function App() {
             onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
             onUseFirstAid={() => engineRef.current?.useFirstAidKit()}
             onUseAntiRad={() => engineRef.current?.useAntiRadMedicine()}
+            onThrowFlare={() => engineRef.current?.throwFlare()}
+            onDeployDecoy={() => engineRef.current?.deployAcousticDecoy()}
+            onWeldDoor={() => engineRef.current?.weldNearbyDoor()}
+            onToggleGasMask={() => engineRef.current?.toggleGasMask()}
+            onThrowBolt={() => engineRef.current?.throwSteelBolt()}
+            onCrankDynamo={() => engineRef.current?.crankDynamoFlashlight()}
+            onDropPing={() => engineRef.current?.dropTacticalPing('You')}
           />
         )}
 
@@ -848,9 +1287,66 @@ export default function App() {
           onCraft={(id) => {
             engineRef.current?.craftItem(id);
           }}
+          onSetGridPowerMode={(mode) => {
+            engineRef.current?.setGridPowerMode(mode);
+          }}
+          onBenchTuneUp={() => {
+            engineRef.current?.workshopBenchTuneUp();
+          }}
           onClose={() => setCraftingOpen(false)}
         />
       )}
+
+      {radioOpen && hud.phase === 'playing' && (
+        <RadioTunerModal
+          radio={hud.radio}
+          onSetFrequency={(freq) => engineRef.current?.setRadioFrequency(freq)}
+          onScanIntel={() => {
+            engineRef.current?.scanRadioIntel();
+          }}
+          onCallSupplyDrop={() => {
+            engineRef.current?.callMi8SupplyDrop();
+          }}
+          onClose={() => setRadioOpen(false)}
+        />
+      )}
+
+      {cctvOpen && hud.phase === 'playing' && (
+        <CctvTerminalModal
+          open={cctvOpen}
+          hud={hud}
+          onClose={() => setCctvOpen(false)}
+          onPulseFloodlights={(camId) => {
+            engineRef.current?.pulseCctvFloodlights(camId);
+          }}
+          onToggleMagLocks={(camId) => {
+            engineRef.current?.toggleCctvMagLocks(camId);
+          }}
+          onThermalPing={(x, z, label) => {
+            engineRef.current?.dropCctvThermalPing(x, z, label);
+          }}
+        />
+      )}
+
+      <CareerArmoryModal
+        open={armoryOpen}
+        credits={career.extractionCredits}
+        unlockedUpgrades={career.unlockedUpgrades}
+        onPurchase={(upgradeId) => {
+          const res = purchaseCareerUpgrade(careerRef.current, upgradeId);
+          if (res.ok) {
+            const saved = saveCareerProfile(res.nextProfile);
+            setCareer(saved);
+            engineRef.current?.setUnlockedUpgrades(saved.unlockedUpgrades);
+            const cloudUser = signedInUserRef.current;
+            if (cloudUser) {
+              void pushCareerToCloud(cloudUser.uid, cloudUser.callsign, saved).catch(() => {});
+            }
+          }
+          return { ok: res.ok, message: res.message };
+        }}
+        onClose={() => setArmoryOpen(false)}
+      />
 
       {mpModalOpen && (
         <MultiplayerModal
@@ -870,10 +1366,29 @@ export default function App() {
 
       {genieOpen && <GenieReconModal onClose={() => setGenieOpen(false)} />}
 
+      {loreArchiveOpen && (
+        <LoreArchiveModal
+          unlockedLoreIds={career.unlockedLoreIds}
+          onClose={() => setLoreArchiveOpen(false)}
+        />
+      )}
+
+      {leaderboardOpen && (
+        <LeaderboardModal
+          signedInUser={signedInUser}
+          cloudSyncStatus={cloudSyncStatus}
+          onSignIn={() => void handleSignInGoogle()}
+          onSignOut={() => void handleSignOutGoogle()}
+          onClose={() => setLeaderboardOpen(false)}
+        />
+      )}
+
       <PauseAndOutcomeModals
         hud={hud}
         career={career}
         isNewRecord={isNewRecord}
+        newlyEarnedBadges={newlyEarnedBadges}
+        lastCreditsEarned={lastCreditsEarned}
         onResume={() => engineRef.current?.setPhase('playing')}
         onRestart={handleRestart}
         onReturnTitle={handleReturnTitle}
@@ -898,6 +1413,8 @@ export default function App() {
           }}
         />
       )}
+
+      <OfflineIndicator />
 
       {webglContextLost && (
         <div

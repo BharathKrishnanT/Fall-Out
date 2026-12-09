@@ -1,17 +1,27 @@
 import React from 'react';
-import { Check, Hammer, HeartPulse, Wrench, X } from 'lucide-react';
-import type { CraftedItemId, GameHudSnapshot, ResourceId, ToolId } from '../game/types';
+import { Check, Flame, Hammer, HeartPulse, Wrench, X, Zap } from 'lucide-react';
+import type { CraftedItemId, GameHudSnapshot, GridPowerMode, ResourceId, ToolId } from '../game/types';
 import { ESCAPE_MODE_INFO, RESOURCE_META, canCraftRecipe, getRecipesForMode } from '../game/rules';
+import { GRID_POWER_MODES } from '../game/zoneDepthSystems';
 
 interface CraftingModalProps {
   hud: GameHudSnapshot;
   onCraft: (id: CraftedItemId) => void;
+  onSetGridPowerMode?: (mode: GridPowerMode) => void;
+  onBenchTuneUp?: () => void;
   onClose: () => void;
 }
 
-export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onClose }) => {
+export const CraftingModal: React.FC<CraftingModalProps> = ({
+  hud,
+  onCraft,
+  onSetGridPowerMode,
+  onBenchTuneUp,
+  onClose,
+}) => {
   const recipes = getRecipesForMode(hud.escapeMode);
   const vehicleRecipes = recipes.filter((r) => r.category === 'escape');
+  const tacticalRecipes = recipes.filter((r) => r.category === 'tactical');
   const toolRecipes = recipes.filter((r) => r.category === 'tool');
   const medRecipes = recipes.filter((r) => r.category === 'medical');
   const routeInfo = ESCAPE_MODE_INFO[hud.escapeMode];
@@ -77,10 +87,93 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onCl
               Breach chained supply boxes and armored vault safes across Sector 4 for vehicle spares, First-Aid kits,
               and Anti-Rad injectors, then bring components back to this Crafting Workshop to assemble extraction parts.
             </div>
+
+            {/* Free Workshop Bench Tune-Up for Field Equipment Wear */}
+            <div className="p-3 bg-[#141a17] border border-[#46c97d]/30 rounded-sm space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#86efac]">
+                <span>Bench Gear Maintenance</span>
+                <span className="font-mono-tech text-[10px] text-[#9ec7ad]">FREE</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-center font-mono-tech text-[10px] tabular-nums">
+                <div className="bg-[#0e1310] border border-white/8 py-1">
+                  <div className="text-[#8d9a91]">LIGHT</div>
+                  <div className={hud.gearWear.flashlightCondition < 45 ? 'text-[#f87171] font-bold' : 'text-[#e6e8e4]'}>
+                    {Math.round(hud.gearWear.flashlightCondition)}%
+                  </div>
+                </div>
+                <div className="bg-[#0e1310] border border-white/8 py-1">
+                  <div className="text-[#8d9a91]">MASK</div>
+                  <div className={hud.gearWear.gasMaskSeal < 45 ? 'text-[#f87171] font-bold' : 'text-[#e6e8e4]'}>
+                    {Math.round(hud.gearWear.gasMaskSeal)}%
+                  </div>
+                </div>
+                <div className="bg-[#0e1310] border border-white/8 py-1">
+                  <div className="text-[#8d9a91]">TOOLS</div>
+                  <div className={hud.gearWear.breachToolsCondition < 45 ? 'text-[#f87171] font-bold' : 'text-[#e6e8e4]'}>
+                    {Math.round(hud.gearWear.breachToolsCondition)}%
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="workshop-tuneup-btn"
+                onClick={() => onBenchTuneUp?.()}
+                className="w-full py-1.5 text-[11px] font-bold bg-[#1d3b2b] hover:bg-[#27513b] border border-[#46c97d]/50 text-[#d1fae5] rounded-sm cursor-pointer"
+              >
+                Tune Up All Field Gear (100%)
+              </button>
+            </div>
           </div>
 
           {/* Blueprints Column */}
           <div className="md:col-span-8 p-5 space-y-6">
+            {/* Substation Power Routing Bus */}
+            <div className="p-3.5 bg-[#12191c] border border-[#38bdf8]/25 rounded-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#38bdf8]">
+                  <Zap className="w-4 h-4" />
+                  <span>Substation Power Routing Bus</span>
+                </div>
+                <span className="font-mono-tech text-[10px] text-[#9ec5d6]">
+                  {hud.indoorLightsPowered}/3 Breakers Energized
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(['floodlights', 'mag_locks', 'evac_overcharge'] as GridPowerMode[]).map((mode) => {
+                  const spec = GRID_POWER_MODES[mode];
+                  const active = hud.gridPowerMode === mode && hud.indoorLightsPowered > 0;
+                  const disabled = hud.indoorLightsPowered <= 0;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`grid-mode-${mode}`}
+                      disabled={disabled}
+                      onClick={() => onSetGridPowerMode?.(mode)}
+                      className={`p-2.5 text-left rounded-sm border transition-colors ${
+                        active
+                          ? 'bg-[#102b36] border-[#38bdf8] text-[#ecfeff] cursor-pointer'
+                          : disabled
+                            ? 'bg-[#161a1b] border-white/5 text-[#667072] cursor-not-allowed'
+                            : 'bg-[#161b1d] hover:bg-[#1e2629] border-white/10 text-[#d3dde0] cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold">{spec.shortLabel}</span>
+                        {active && <span className="font-mono-tech text-[9px] text-[#38bdf8]">ACTIVE</span>}
+                      </div>
+                      <p className="text-[10px] text-[#92a3aa] mt-1 leading-snug">{spec.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              {hud.indoorLightsPowered <= 0 && (
+                <p className="text-[10px] text-[#9aa4a6]">
+                  Restore at least 1 Sector 4 Power Breaker to unlock Substation Power Routing.
+                </p>
+              )}
+            </div>
+
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-[#3ec2e0] mb-3">
                 <Hammer className="w-4 h-4" />
@@ -136,6 +229,72 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({ hud, onCraft, onCl
                           </button>
                         )}
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#fb923c] mb-3">
+                <Flame className="w-4 h-4" />
+                <span>Tactical Defense &amp; Survival Gear ([3] Flare · [4] Decoy · [5] Weld · [B] Filter)</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {tacticalRecipes.map((recipe) => {
+                  const isVelesOwned = recipe.id === 'veles_detector' && hud.detector.tier === 'veles';
+                  const craftable = !isVelesOwned && canCraftRecipe(recipe, hud.inventory);
+                  const ownedCount =
+                    recipe.id === 'tactical_flare'
+                      ? hud.tactical.flares
+                      : recipe.id === 'acoustic_decoy'
+                        ? hud.tactical.decoys
+                        : recipe.id === 'charcoal_filter'
+                          ? hud.gasMask.spareFilters
+                          : recipe.id === 'repair_kit'
+                            ? hud.gearWear.repairKits
+                            : recipe.id === 'veles_detector'
+                              ? isVelesOwned
+                                ? 1
+                                : 0
+                              : hud.tactical.doorWelders;
+                  return (
+                    <div
+                      key={recipe.id}
+                      className="p-3 bg-[#161a1b] border border-white/10 rounded-sm flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-semibold text-[#f2f4ef]">{recipe.name}</span>
+                          <span className="font-mono-tech text-[10px] text-[#fb923c]">x{ownedCount}</span>
+                        </div>
+                        <p className="text-[11px] text-[#9ea5a0] leading-snug">{recipe.description}</p>
+                        <div className="flex flex-wrap gap-x-2.5 pt-1 text-[10px] font-mono-tech">
+                          {Object.entries(recipe.ingredients).map(([k, needed]) => {
+                            const have = hud.inventory[k as ResourceId] ?? 0;
+                            const ok = have >= (needed ?? 0);
+                            return (
+                              <span key={k} className={ok ? 'text-[#52d68a]' : 'text-[#d68c72]'}>
+                                {RESOURCE_META[k as ResourceId].short}: {have}/{needed}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!craftable}
+                        onClick={() => onCraft(recipe.id)}
+                        className={`w-full py-1.5 text-xs font-bold rounded-sm transition-colors ${
+                          craftable
+                            ? 'bg-[#ea580c] hover:bg-[#f97316] text-white cursor-pointer'
+                            : 'bg-[#222729] text-[#6d7470] cursor-not-allowed'
+                        }`}
+                      >
+                        Craft Gear
+                      </button>
                     </div>
                   );
                 })}

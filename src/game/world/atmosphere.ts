@@ -131,7 +131,14 @@ export function createChernobylEnvironment(renderer: THREE.WebGLRenderer): THREE
 export interface ChernobylAtmosphereRig {
   group: THREE.Group;
   skyMesh: THREE.Mesh;
-  update: (dt: number, elapsed: number, weather: WeatherType, cameraPos: THREE.Vector3, powerRestored: boolean) => number;
+  update: (
+    dt: number,
+    elapsed: number,
+    weather: WeatherType,
+    cameraPos: THREE.Vector3,
+    powerRestored: boolean,
+    blowoutIntensity?: number,
+  ) => number;
   addVolumetricFloodlightCone: (x: number, y: number, z: number, height: number, radius: number) => void;
   dispose: () => void;
 }
@@ -154,6 +161,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uCloudDensity;
   uniform float uCloudSpeed;
   uniform float uLightning;
+  uniform float uBlowout;
 
   varying vec3 vWorldDir;
 
@@ -219,12 +227,23 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
     col += vec3(0.68, 0.8, 0.92) * moonHalo * (1.0 - uCloudDensity * 0.45);
 
-    // Distant storm sheet lightning flash
-    col += vec3(0.62, 0.72, 0.86) * uLightning * smoothstep(0.0, 0.4, h);
+    // Crimson Blowout emission sky overdrive + ionized atmospheric veins
+    if (uBlowout > 0.01) {
+      vec3 crimsonZenith = vec3(0.32, 0.03, 0.04);
+      vec3 crimsonHorizon = vec3(0.74, 0.12, 0.09);
+      vec3 crimsonBase = mix(crimsonHorizon, crimsonZenith, pow(h, 0.52));
+      float vein = pow(max(0.0, sin(dir.x * 18.0 + uTime * 3.2) * cos(dir.z * 14.0 - uTime * 2.4)), 4.0);
+      col = mix(col, crimsonBase + vec3(0.95, 0.25, 0.28) * vein * 0.28, clamp(uBlowout * 0.88, 0.0, 0.92));
+    }
+
+    // Distant storm / Blowout static lightning sheet flash
+    vec3 flashCol = mix(vec3(0.62, 0.72, 0.86), vec3(1.0, 0.42, 0.48), clamp(uBlowout, 0.0, 1.0));
+    col += flashCol * uLightning * smoothstep(0.0, 0.4, h);
 
     // Ground horizon mist blend
     float fogBand = exp(-abs(dir.y) * 9.5);
-    col = mix(col, uHorizon * 1.08, fogBand * 0.68);
+    vec3 horizonMix = mix(uHorizon * 1.08, vec3(0.62, 0.11, 0.09), clamp(uBlowout * 0.85, 0.0, 0.85));
+    col = mix(col, horizonMix, fogBand * 0.68);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -274,6 +293,7 @@ export function createChernobylAtmosphere(reactorX = 0, reactorZ = -48): Chernob
     uCloudDensity: { value: initPal.cloudDensity },
     uCloudSpeed: { value: initPal.cloudSpeed },
     uLightning: { value: 0 },
+    uBlowout: { value: 0 },
   };
 
   const skyGeo = new THREE.SphereGeometry(280, 28, 18);
@@ -335,16 +355,63 @@ export function createChernobylAtmosphere(reactorX = 0, reactorZ = -48): Chernob
     geometries.push(coneGeo);
   };
 
+  // 3D jagged sky static lightning bolts arcing overhead during Blowouts & Fallout Storms
+  const boltCount = 3;
+  const boltMeshes: THREE.Line[] = [];
+  const boltMats: THREE.LineBasicMaterial[] = [];
+  const boltVertsPerBolt = 10;
+
+  const regenerateBoltPositions = (geo: THREE.BufferGeometry, cx: number, cz: number) => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 55 + Math.random() * 85;
+    let bx = cx + Math.cos(angle) * radius;
+    let bz = cz + Math.sin(angle) * radius;
+    const topY = 82 + Math.random() * 26;
+    const botY = 10 + Math.random() * 14;
+    for (let i = 0; i < boltVertsPerBolt; i++) {
+      const t = i / (boltVertsPerBolt - 1);
+      const y = topY + (botY - topY) * t;
+      const jitter = i === 0 || i === boltVertsPerBolt - 1 ? 0 : 6.5;
+      pos.setXYZ(i, bx + (Math.random() - 0.5) * jitter, y, bz + (Math.random() - 0.5) * jitter);
+      bx += (Math.random() - 0.5) * 4.5;
+      bz += (Math.random() - 0.5) * 4.5;
+    }
+    pos.needsUpdate = true;
+  };
+
+  for (let b = 0; b < boltCount; b++) {
+    const arr = new Float32Array(boltVertsPerBolt * 3);
+    const boltGeo = new THREE.BufferGeometry();
+    boltGeo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    const boltMat = new THREE.LineBasicMaterial({
+      color: 0xff9ea8,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(boltGeo, boltMat);
+    line.frustumCulled = false;
+    line.visible = false;
+    group.add(line);
+    boltMeshes.push(line);
+    boltMats.push(boltMat);
+    geometries.push(boltGeo);
+  }
+
   let lightningFlash = 0;
   let lightningCooldown = 6;
+  let boltFlashTimer = 0;
 
   return {
     group,
     skyMesh,
     addVolumetricFloodlightCone,
-    update: (dt, elapsed, weather, cameraPos, powerRestored) => {
+    update: (dt, elapsed, weather, cameraPos, powerRestored, blowoutIntensity = 0) => {
       skyMesh.position.copy(cameraPos);
       skyUniforms.uTime.value = elapsed;
+      skyUniforms.uBlowout.value = Math.max(0, Math.min(1, blowoutIntensity));
 
       const pal = WEATHER_SKY_PALETTES[weather];
       const lerpAlpha = Math.min(1, dt * 1.4);
@@ -355,25 +422,41 @@ export function createChernobylAtmosphere(reactorX = 0, reactorZ = -48): Chernob
       skyUniforms.uCloudDensity.value += (pal.cloudDensity - skyUniforms.uCloudDensity.value) * lerpAlpha;
       skyUniforms.uCloudSpeed.value += (pal.cloudSpeed - skyUniforms.uCloudSpeed.value) * lerpAlpha;
 
-      // Occasional storm lightning sheet flashes during fallout_storm / acid_rain
-      lightningCooldown -= dt;
-      if (pal.lightningChance > 0 && lightningCooldown <= 0) {
-        if (Math.random() < pal.lightningChance) {
-          lightningFlash = 0.75 + Math.random() * 0.45;
-          lightningCooldown = 7 + Math.random() * 14;
+      // Occasional storm lightning + intense rapid crimson static lightning during Chernobyl Blowouts
+      lightningCooldown -= dt * (blowoutIntensity > 0.15 ? 4.2 : 1.0);
+      const effectiveChance = blowoutIntensity > 0.12 ? Math.min(0.95, 0.45 + blowoutIntensity * 0.5) : pal.lightningChance;
+      if (effectiveChance > 0 && lightningCooldown <= 0) {
+        if (Math.random() < effectiveChance) {
+          lightningFlash = 0.78 + Math.random() * 0.48;
+          boltFlashTimer = 0.28 + Math.random() * 0.18;
+          for (let i = 0; i < boltMeshes.length; i++) {
+            regenerateBoltPositions(boltMeshes[i].geometry, cameraPos.x, cameraPos.z);
+            boltMats[i].color.setHex(blowoutIntensity > 0.12 ? 0xff7b89 : 0xcce8ff);
+            boltMeshes[i].visible = i === 0 || blowoutIntensity > 0.25;
+          }
+          lightningCooldown = blowoutIntensity > 0.15 ? 1.4 + Math.random() * 2.2 : 7 + Math.random() * 14;
         } else {
-          lightningCooldown = 2.5;
+          lightningCooldown = blowoutIntensity > 0.15 ? 0.8 : 2.5;
         }
       }
       lightningFlash = Math.max(0, lightningFlash - dt * 2.8);
       skyUniforms.uLightning.value = lightningFlash;
+
+      if (boltFlashTimer > 0) {
+        boltFlashTimer = Math.max(0, boltFlashTimer - dt);
+        const boltOpacity = Math.min(1, (boltFlashTimer / 0.28) * (0.65 + Math.random() * 0.35));
+        for (let i = 0; i < boltMeshes.length; i++) {
+          boltMats[i].opacity = boltOpacity;
+          if (boltFlashTimer <= 0) boltMeshes[i].visible = false;
+        }
+      }
 
       // Update volumetric floodlight shafts & Cherenkov plume
       for (let i = 0; i < coneMaterials.length; i++) {
         const mat = coneMaterials[i];
         mat.uniforms.uTime.value = elapsed;
         if (i === 0) {
-          mat.uniforms.uOpacity.value = 0.13 + Math.sin(elapsed * 1.7) * 0.035;
+          mat.uniforms.uOpacity.value = 0.13 + Math.sin(elapsed * 1.7) * 0.035 + blowoutIntensity * 0.14;
         } else {
           const weatherBoost = weather === 'mist' ? 1.25 : weather === 'ash_blizzard' ? 1.15 : 0.95;
           mat.uniforms.uOpacity.value = (powerRestored ? 0.17 : 0.085) * weatherBoost;
@@ -386,6 +469,7 @@ export function createChernobylAtmosphere(reactorX = 0, reactorZ = -48): Chernob
       geometries.forEach((g) => g.dispose());
       skyMat.dispose();
       coneMaterials.forEach((m) => m.dispose());
+      boltMats.forEach((m) => m.dispose());
     },
   };
 }

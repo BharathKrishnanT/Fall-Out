@@ -11,23 +11,169 @@ import {
   type ChernobylPostPipeline,
 } from './atmosphere';
 import type {
+  ActiveHoldoutState,
+  ActiveMinigame,
+  AdaptiveStalkerState,
+  BandageChannelState,
+  BioScanVaultHud,
+  BlackBoxTelemetry,
+  BlowoutState,
   BotDirective,
   CameraViewMode,
+  CareerUpgradeId,
+  CctvCameraFeedHud,
   CharacterEmotionTier,
   CraftedItemId,
+  DetectorState,
+  DetectorTier,
+  EncumbranceState,
   EndingKind,
   EscapeMode,
+  FieldRadioState,
   GameHudSnapshot,
   GamePhase,
+  GasMaskState,
+  GearWearState,
+  GridPowerMode,
   InventoryMap,
+  OperatorClassId,
+  OperatorRigState,
   PlayMode,
   PlayerVitalState,
+  PsySanityState,
+  RadarBlipSnapshot,
   RemotePlayerState,
   ResourceId,
+  RunConfig,
+  SectorLayoutVariantId,
+  SideContractState,
+  SleeperNestSummary,
+  StealthState,
+  TacticalInventory,
+  TacticalPing,
   ToolId,
   ToolsMap,
   WeatherType,
+  ZoneArtifactId,
 } from '../types';
+import {
+  ARTIFACT_DECLOAK_RANGE_METERS,
+  BIOSCAN_VAULT_SPECS,
+  CCTV_CAMERAS,
+  CCTV_SECURITY_DESK_POS,
+  CONTRABAND_CORE_SPECS,
+  OPERATOR_RIG_SPECS,
+  SECTOR_LAYOUT_VARIANTS,
+  SLEEPER_NEST_SPECS,
+  applyToolBreachWear,
+  computeAdaptiveModifiers,
+  computeDetectorReading,
+  computeEncumbranceState,
+  consumePsyBlockPill,
+  createInitialAdaptiveStalkerState,
+  createInitialBioScanVaults,
+  createInitialCctvFeeds,
+  createInitialDetectorState,
+  createInitialGearWearState,
+  createInitialOperatorRigState,
+  createInitialPsySanityState,
+  createInitialSleeperSummary,
+  evaluateSideContracts,
+  evaluateSleeperWake,
+  getEncumbranceMovementModifiers,
+  performFieldMaintenance,
+  recordPlayerHabit,
+  selectRunLayoutAndContracts,
+  stepBioScanVault,
+  stepGearWear,
+  stepOperatorRig,
+  stepPsySanity,
+  triggerOperatorRig,
+} from '../peerHorrorSystems';
+import {
+  ZONE_ARTIFACTS,
+  ZONE_ARTIFACT_LIST,
+  buildMimicRadioTransmission,
+  computeArtifactModifiers,
+  computeBloodScentBonus,
+  computeGridPowerEffects,
+  createInitialBandageState,
+  createInitialFieldRadioState,
+  evaluateRadioSignal,
+  stepBandageChannel,
+  toggleArtifactOnBelt,
+} from '../zoneDepthSystems';
+import {
+  PA_BROADCAST_LINES,
+  PING_LIFETIME_SEC,
+  TACTICAL_PING_CALLOUTS,
+  appendBlackBoxPoint,
+  computeFluorescentBallastFlicker,
+  crankDynamoFlashlight,
+  createInitialBlackBoxTelemetry,
+  createInitialBlowoutState,
+  pruneExpiredPings,
+  resolveContextualPing,
+  stepBlowoutCycle,
+} from '../immersionSystems';
+import {
+  BOLT_COOLDOWN_SEC,
+  ELECTRO_CREATURE_STUN_SEC,
+  HIDING_LOCKERS,
+  OPERATOR_CLASSES,
+  ZONE_HAZARDS,
+  checkBoltDischargesHazard,
+  computePlayerNoiseLevel,
+  crackGasMaskVisor,
+  createBreakerMinigame,
+  createInitialGasMask,
+  createInitialStealthState,
+  createSafeMinigame,
+  evaluateHazardContact,
+  stepBreathHold,
+  stepGasMask,
+  swapGasMaskFilter,
+  type ZoneHazardRuntime,
+} from '../operatorAndSurvival';
+import {
+  FIREARM_SPECS,
+  SLEEPER_NEST_MAX_HP,
+  applyMutantDamage,
+  buildWeaponsHudSnapshot,
+  canFireEquipped,
+  computeShotDamage,
+  consumeShotAmmo,
+  createInitialArsenalState,
+  createInitialLockerWeaponStashes,
+  cycleEquippedFirearm,
+  equipFirearm,
+  pickupLockerStash,
+  startReload,
+  stepArsenalTimers,
+  type LockerWeaponStash,
+  type PlayerArsenalState,
+} from '../firearms';
+import {
+  buildLockerWeaponProp,
+  buildWeaponViewmodelRig,
+  type WeaponViewmodelRig,
+} from './weaponModels';
+import {
+  BLACKOUT_SURGE_DURATION_SEC,
+  DECOY_DURATION_SEC,
+  DECOY_LURE_RADIUS,
+  DEFAULT_RUN_CONFIG,
+  DIFFICULTY_CONFIGS,
+  DOOR_WELD_STRENGTH,
+  FLARE_DURATION_SEC,
+  FLARE_LURE_RADIUS,
+  computeEscalationState,
+  computeFlashlightFlickerMult,
+  createInitialTacticalInventory,
+  resolveDoorWeldSlam,
+} from '../tacticalAndModes';
+import { LORE_ENTRIES, getLoreEntryById } from '../lore';
+import { pollGamepadInput } from '../gamepad';
 import {
   CRAFTING_WORKSHOP_LOCATION,
   DEFAULT_RADIATION_TIME_SEC,
@@ -94,6 +240,8 @@ import {
   buildVisionOccluders,
   computeSafeThirdPersonCameraPos,
   ensureBvhPatched,
+  hasCreatureLineOfSight,
+  type CreatureAgent,
   type DoorStateQuery,
   type PhysicsObstacle,
   type VisionOccluder,
@@ -157,6 +305,13 @@ export interface EngineCallbacks {
   onWeatherChanged?: (weather: WeatherType) => void;
   onReviveRemotePlayer?: (targetId: string) => void;
   onContextStatusChange?: (lost: boolean) => void;
+  onLoreCollected?: (loreId: string) => void;
+  onToggleRadar?: () => void;
+  onTogglePause?: () => void;
+  onToggleRadio?: () => void;
+  onToggleCctv?: () => void;
+  onTacticalPing?: (ping: TacticalPing) => void;
+  onMimicChat?: (senderName: string, text: string, distanceMeters: number) => void;
 }
 
 interface LootNode {
@@ -337,6 +492,220 @@ export class ChernobylEngine {
   private lastEventBanner: string | null = null;
   private bannerTimer = 0;
 
+  // Expansion systems: Difficulty/Mutators, Tactical Gear, Escalation/Holdout, Lore, Wayfinding & Gamepad
+  private runConfig: RunConfig = { ...DEFAULT_RUN_CONFIG };
+  private operatorClass: OperatorClassId = 'engineer';
+  private gasMask: GasMaskState = createInitialGasMask('engineer');
+  private stealth: StealthState = createInitialStealthState();
+  private activeMinigame: ActiveMinigame = null;
+  private boltCooldownSec = 0;
+  private recentImpulseNoise = 0;
+  private hazardTriggerCooldown = 0;
+  private creatureStunTimers = new Map<string, number>();
+  private stunnedIdsScratch = new Set<string>();
+  private thrownBolts: Array<{
+    mesh: THREE.Mesh;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    life: number;
+  }> = [];
+  private hazardNodes: Array<{
+    runtime: ZoneHazardRuntime;
+    group: THREE.Group;
+    ringMat: THREE.MeshBasicMaterial;
+    coreMat: THREE.MeshStandardMaterial;
+    sparkGroup: THREE.Group;
+    light?: THREE.PointLight;
+    revealedSec: number;
+  }> = [];
+  private lockerNodes: Array<{
+    spec: (typeof HIDING_LOCKERS)[number];
+    group: THREE.Group;
+    doorPivot: THREE.Group;
+    badgeMat: THREE.MeshStandardMaterial;
+    gunProp: THREE.Group | null;
+    doorOpenTimer: number;
+  }> = [];
+  private arsenal: PlayerArsenalState = createInitialArsenalState();
+  private lockerStashes: LockerWeaponStash[] = createInitialLockerWeaponStashes();
+  private weaponRig: WeaponViewmodelRig | null = null;
+  private weaponRecoil = 0;
+  private muzzleFlashTimer = 0;
+  private tracers: Array<{ line: THREE.Line; mat: THREE.LineBasicMaterial; life: number; maxLife: number }> = [];
+  private mouseDownX = 0;
+  private mouseDownY = 0;
+  private sleeperHp = new Map<string, number>();
+  private tactical: TacticalInventory = createInitialTacticalInventory('standard');
+  private activeLures: Array<{
+    id: string;
+    kind: 'flare' | 'decoy';
+    x: number;
+    z: number;
+    radius: number;
+    timeLeft: number;
+    group: THREE.Group;
+    light?: THREE.PointLight;
+    ringMat: THREE.MeshBasicMaterial;
+    chirpAcc: number;
+  }> = [];
+  private doorWelds = new Map<string, { strength: number; weldGroup: THREE.Group; barMats: THREE.MeshStandardMaterial[] }>();
+  private surgeTimeLeft = 0;
+  private triggeredPackAwake = false;
+  private triggeredSurge = false;
+  private holdout: ActiveHoldoutState | null = null;
+  // Immersion upgrades: Chernobyl Blowouts, Hand-Crank Dynamo, 3D Tactical Pings, Indoor Breaker Lighting & Black Box
+  private blowout: BlowoutState = createInitialBlowoutState();
+  private dynamoCooldownSec = 0;
+  private dynamoFlashBoost = 0;
+  private activePings: TacticalPing[] = [];
+  private pingMeshes = new Map<
+    string,
+    { group: THREE.Group; ringMat: THREE.MeshBasicMaterial; diamond: THREE.Mesh; labelSprite?: THREE.Sprite }
+  >();
+  private blackBox: BlackBoxTelemetry = createInitialBlackBoxTelemetry();
+  private indoorFixtures: Array<{
+    breakerIndex: 0 | 1 | 2;
+    bulbMat: THREE.MeshStandardMaterial;
+    light?: THREE.PointLight;
+    baseIntensity: number;
+    phase: number;
+    ignitedAtSec: number | null;
+  }> = [];
+  private blowoutFogColor = new THREE.Color();
+  private blowoutCrimsonColor = new THREE.Color(0x6b1414);
+  private lastCloseCallSec = -20;
+  private wasInActiveBlowout = false;
+  private paBroadcast: { text: string; tone: 'escalation' | 'blowout' | 'clear'; expiresAt: number } | null = null;
+  // Zone Depth systems: Artifacts, R-105 Field Radio & Mi-8 Drop, Substation Power Routing, Bandaging & Blood Scent, Mimic Lures
+  private ownedArtifacts: ZoneArtifactId[] = [];
+  private equippedArtifacts: ZoneArtifactId[] = [];
+  private artifactNodes: Array<{
+    id: ZoneArtifactId;
+    taken: boolean;
+    group: THREE.Group;
+    core: THREE.Mesh;
+    ring: THREE.Mesh;
+    baseY: number;
+  }> = [];
+  private gridPowerMode: GridPowerMode = 'floodlights';
+  private magLockBoostedDoors = new Set<string>();
+  private radio: FieldRadioState = createInitialFieldRadioState();
+  private supplyDropNode: {
+    group: THREE.Group;
+    crateGroup: THREE.Group;
+    chuteGroup: THREE.Group;
+    smokeColumn: THREE.Mesh;
+    smokeMat: THREE.MeshBasicMaterial;
+    hitProxy: THREE.Mesh;
+    x: number;
+    z: number;
+    groundY: number;
+    altitude: number;
+    landed: boolean;
+    looted: boolean;
+    flareTimer: number;
+  } | null = null;
+  private bandage: BandageChannelState = createInitialBandageState();
+  private bandageWrapSoundAcc = 0;
+  private bloodDrops: Array<{ mesh: THREE.Mesh; age: number }> = [];
+  private bloodDropAcc = 0;
+  private bloodDropGeo = new THREE.CircleGeometry(0.16, 10);
+  private bloodDropMat = new THREE.MeshBasicMaterial({
+    color: 0x991b1b,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  private mimicCooldownSec = 42;
+  private mimicAlertTimer = 0;
+  // Peer-inspired Survival Horror Expansion Systems (10 interconnected mechanics)
+  private unlockedUpgrades: CareerUpgradeId[] = [];
+  private adaptiveAi: AdaptiveStalkerState = createInitialAdaptiveStalkerState();
+  private psy: PsySanityState = createInitialPsySanityState(1);
+  private rig: OperatorRigState = createInitialOperatorRigState('engineer', []);
+  private detectorTier: DetectorTier = 'echo';
+  private detectorActive = false;
+  private detectorState: DetectorState = createInitialDetectorState('echo');
+  private detectorBeepAcc = 0;
+  private contrabandCount = 0;
+  private encumbrance: EncumbranceState = computeEncumbranceState({
+    craftedPartsCount: 0,
+    contrabandCount: 0,
+    salvageCount: 0,
+    hasHeavyHarness: false,
+  });
+  private bioScans: BioScanVaultHud[] = createInitialBioScanVaults();
+  private bioScanPulseAcc = 0;
+  private sleepersSummary: SleeperNestSummary = createInitialSleeperSummary();
+  private layoutVariant: SectorLayoutVariantId = 'standard_grid';
+  private contracts: SideContractState[] = [];
+  private gearWear: GearWearState = createInitialGearWearState(false);
+  private cctvFeeds: CctvCameraFeedHud[] = createInitialCctvFeeds();
+  private cctvFloodlightCooldowns = new Map<string, number>();
+  private cctvMagLockCooldowns = new Map<string, number>();
+  private sleeperNodes: Array<{
+    id: string;
+    label: string;
+    x: number;
+    z: number;
+    awake: boolean;
+    stunnedTimer: number;
+    attackCooldown: number;
+    group: THREE.Group;
+    coreMat: THREE.MeshStandardMaterial;
+    ringMat: THREE.MeshBasicMaterial;
+  }> = [];
+  private bioScanNodes: Array<{
+    id: string;
+    group: THREE.Group;
+    ringMat: THREE.MeshBasicMaterial;
+    beamMat: THREE.MeshBasicMaterial;
+    crateMesh: THREE.Mesh;
+  }> = [];
+  private contrabandNodes: Array<{
+    id: string;
+    label: string;
+    x: number;
+    z: number;
+    taken: boolean;
+    group: THREE.Group;
+    hitProxy: THREE.Mesh;
+  }> = [];
+  private tripwireMines: Array<{
+    id: string;
+    x: number;
+    z: number;
+    timeLeft: number;
+    stunSec: number;
+    group: THREE.Group;
+  }> = [];
+  private dynamicBarricadesGroup = new THREE.Group();
+  private phantomNode: {
+    group: THREE.Group;
+    active: boolean;
+    x: number;
+    z: number;
+    lifeSec: number;
+    respawnCooldown: number;
+  } | null = null;
+  private lockerRipCooldownSec = 0;
+  private loreNodes: Array<{
+    id: string;
+    code: string;
+    title: string;
+    category: 'note' | 'cassette';
+    taken: boolean;
+    group: THREE.Group;
+    hitProxy: THREE.Mesh;
+  }> = [];
+  private loreFoundInRun = 0;
+  private wayfindingGuideLights: Array<{ mat: THREE.MeshStandardMaterial; phase: number }> = [];
+  private workshopBeaconMat: THREE.MeshBasicMaterial | null = null;
+  private breakerBeaconMeshes: THREE.Mesh[] = [];
+  private prevGamepadButtons: boolean[] = [];
+  private gamepadConnected = false;
+
   // Animated 3D Ending Cutscene state (for all 5 endings)
   private endingKind: EndingKind | null = null;
   private endingCutsceneElapsed = 0;
@@ -497,6 +866,9 @@ export class ChernobylEngine {
     this.fpArm.group.visible = false;
     this.camera.add(this.fpArm.group);
 
+    this.weaponRig = buildWeaponViewmodelRig();
+    this.camera.add(this.weaponRig.root);
+
     this.scene.add(this.camera);
   }
 
@@ -523,6 +895,47 @@ export class ChernobylEngine {
       door.hitProxy.geometry.computeBoundsTree();
       this.interactableProxies.push(door.hitProxy);
     }
+
+    // 2b. Soviet Indoor Ceiling Fluorescent Fixtures powered dynamically by Breakers #1-#3
+    const tubeGeo = new THREE.BoxGeometry(1.55, 0.08, 0.16);
+    const housingGeo = new THREE.BoxGeometry(1.66, 0.06, 0.24);
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x3b4244, roughness: 0.78, metalness: 0.45 });
+    const hubLightBuildings = new Set(['Crafting Workshop', 'Mid-West Relay Bunker', 'Mid-East Relay Bunker']);
+    this.doors.forEach((door, idx) => {
+      const breakerIndex = (idx % 3) as 0 | 1 | 2;
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: 0xd9f2e4,
+        emissive: new THREE.Color(0xbce8d4),
+        emissiveIntensity: 0.05,
+        roughness: 0.35,
+      });
+      const fx = door.buildingCenter.x;
+      const fz = door.buildingCenter.z;
+      const fy = door.hingeWorldPos.y + 3.15;
+      const fixtureGroup = new THREE.Group();
+      fixtureGroup.position.set(fx, fy, fz);
+      fixtureGroup.rotation.y = door.baseWorldYaw;
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      housing.position.y = 0.06;
+      const tube = new THREE.Mesh(tubeGeo, bulbMat);
+      fixtureGroup.add(housing, tube);
+
+      let light: THREE.PointLight | undefined;
+      if (hubLightBuildings.has(door.buildingName)) {
+        light = new THREE.PointLight(0xc8f0dc, 0, 14, 1.8);
+        light.position.set(0, -0.35, 0);
+        fixtureGroup.add(light);
+      }
+      this.scene.add(fixtureGroup);
+      this.indoorFixtures.push({
+        breakerIndex,
+        bulbMat,
+        light,
+        baseIntensity: light ? 5.6 : 0,
+        phase: idx * 1.37,
+        ignitedAtSec: null,
+      });
+    });
 
     // 3. 4 Industrial Sodium Floodlight Pylons grounded onto Terrain3D (max 4 active PointLights)
     const pylonCoords: Array<[number, number, number]> = [
@@ -1327,12 +1740,654 @@ export class ChernobylEngine {
       void hydrateCreatureWithRealModel(vis, this.mats, this.charMats, this.isSoftwareGl);
     }
 
+    // 8b. Scatter 8 Pripyat Scientist Notes & Cassette Audio Logs + 3D Diegetic Visual Wayfinding
+    this.buildLorePickups(groundY);
+    this.buildZoneArtifacts(groundY);
+    this.buildDiegeticWayfinding(groundY);
+    // 8c. Build 5 Outdoor Environmental Anomalies (Electro-Arc & Gravity Vortex) + 5 Indoor Hiding Lockers
+    this.buildZoneHazards(groundY);
+    this.buildHidingLockers(groundY);
+    // 8d. Build Sleeper Nests, Bio-Scan Vaults, Contraband Cores, CCTV Security Desk, Phantom & Dynamic Barricades
+    this.buildPeerHorrorWorldProps(groundY);
+
     // 9. Mount real downloaded Poly Haven CC0 Photogrammetry 3D Assets (GLTF + 1K PBR Normal/Roughness Maps)
     const assetPlacements = buildSector4AssetPlacements(this.interiorAnchors);
     const assetColliders = this.assetManager.collectStaticColliders(assetPlacements, this.terrain3d.storage);
     this.staticPropColliders.push(...assetColliders);
     void this.assetManager.populatePlacements(assetPlacements, this.terrain3d.storage, this.renderer);
     this.updateSmallPropDistanceCulling(0, 26);
+  }
+
+  private buildZoneHazards(groundY: (x: number, z: number) => number) {
+    for (const hz of ZONE_HAZARDS) {
+      const gy = groundY(hz.x, hz.z);
+      const group = new THREE.Group();
+      group.position.set(hz.x, gy + 0.06, hz.z);
+
+      const isElectro = hz.kind === 'electro';
+      const accentHex = isElectro ? 0x38bdf8 : 0xa855f7;
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(hz.radius * 0.72, hz.radius, 28), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      group.add(ring);
+
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: accentHex,
+        emissiveIntensity: 1.9,
+        transparent: true,
+        opacity: 0.75,
+        roughness: 0.25,
+      });
+      const sparkGroup = new THREE.Group();
+      const sparkGeo = isElectro
+        ? new THREE.CylinderGeometry(0.025, 0.025, 1.3, 6)
+        : new THREE.TorusGeometry(0.65, 0.055, 8, 22);
+      for (let i = 0; i < 3; i++) {
+        const m = new THREE.Mesh(sparkGeo, coreMat);
+        if (isElectro) {
+          const ang = (i / 3) * Math.PI * 2;
+          m.position.set(Math.cos(ang) * 0.9, 0.65, Math.sin(ang) * 0.9);
+          m.rotation.z = (i - 1) * 0.32;
+        } else {
+          m.position.y = 0.4 + i * 0.45;
+          m.rotation.x = Math.PI / 2 + 0.2 * i;
+          m.scale.setScalar(1 - i * 0.2);
+        }
+        sparkGroup.add(m);
+      }
+      group.add(sparkGroup);
+
+      const light = !this.isSoftwareGl ? new THREE.PointLight(accentHex, 4.5, 11, 1.8) : undefined;
+      if (light) {
+        light.position.y = 1.1;
+        group.add(light);
+      }
+
+      this.scene.add(group);
+      this.hazardNodes.push({
+        runtime: { ...hz, dischargedTimer: 0 },
+        group,
+        ringMat,
+        coreMat,
+        sparkGroup,
+        light,
+        revealedSec: 0,
+      });
+    }
+  }
+
+  private buildHidingLockers(groundY: (x: number, z: number) => number) {
+    const bodyGeo = new THREE.BoxGeometry(0.92, 2.08, 0.78);
+    const doorGeo = new THREE.BoxGeometry(0.84, 1.96, 0.05);
+    const ventGeo = new THREE.BoxGeometry(0.56, 0.045, 0.07);
+    const proxyGeo = new THREE.BoxGeometry(1.3, 2.1, 1.3);
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+    const lockerMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4844,
+      roughness: 0.68,
+      metalness: 0.55,
+    });
+    const ventMat = new THREE.MeshStandardMaterial({
+      color: 0x101614,
+      roughness: 0.9,
+      metalness: 0.2,
+    });
+    const badgeMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.5,
+    });
+
+    for (const spec of HIDING_LOCKERS) {
+      const gy = groundY(spec.x, spec.z);
+      const group = new THREE.Group();
+      group.position.set(spec.x, gy, spec.z);
+      group.rotation.y = spec.facingYaw;
+
+      const body = new THREE.Mesh(bodyGeo, lockerMat);
+      body.position.y = 1.04;
+      group.add(body);
+
+      const stash = this.lockerStashes.find((s) => s.lockerId === spec.id);
+      const perBadgeMat = badgeMat.clone();
+      if (stash && !stash.looted) {
+        perBadgeMat.color.setHex(0xf59e0b);
+        perBadgeMat.emissive.setHex(0xd97706);
+        perBadgeMat.emissiveIntensity = 1.8;
+      }
+
+      let gunProp: THREE.Group | null = null;
+      if (stash) {
+        gunProp = buildLockerWeaponProp(stash.weaponId);
+        group.add(gunProp);
+      }
+
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(-0.42, 1.04, 0.4);
+      const door = new THREE.Mesh(doorGeo, lockerMat);
+      door.position.set(0.42, 0, 0);
+      doorPivot.add(door);
+
+      for (let v = 0; v < 4; v++) {
+        const vent = new THREE.Mesh(ventGeo, ventMat);
+        vent.position.set(0.42, 0.52 - v * 0.09, 0.01);
+        doorPivot.add(vent);
+      }
+
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.04), perBadgeMat);
+      badge.position.set(0.72, 0.05, 0.03);
+      doorPivot.add(badge);
+      group.add(doorPivot);
+
+      const hitProxy = new THREE.Mesh(proxyGeo, proxyMat);
+      hitProxy.position.y = 1.05;
+      hitProxy.userData = { interactId: spec.id, kind: 'locker' };
+      group.add(hitProxy);
+
+      this.scene.add(group);
+      this.interactableProxies.push(hitProxy);
+      this.lockerNodes.push({
+        spec,
+        group,
+        doorPivot,
+        badgeMat: perBadgeMat,
+        gunProp,
+        doorOpenTimer: 0,
+      });
+    }
+  }
+
+  private buildLorePickups(groundY: (x: number, z: number) => number) {
+    const cassetteGeo = new THREE.BoxGeometry(0.42, 0.14, 0.3);
+    const noteGeo = new THREE.BoxGeometry(0.38, 0.06, 0.48);
+    const standGeo = new THREE.BoxGeometry(0.62, 0.56, 0.56);
+    const ringGeo = new THREE.RingGeometry(0.34, 0.42, 20);
+    const proxyGeo = new THREE.BoxGeometry(1.1, 1.2, 1.1);
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x3b4042, roughness: 0.85, metalness: 0.35 });
+
+    for (const entry of LORE_ENTRIES) {
+      const gx = entry.worldPosition.x;
+      const gz = entry.worldPosition.z;
+      const gy = groundY(gx, gz);
+
+      const group = new THREE.Group();
+      group.position.set(gx, gy, gz);
+
+      const stand = new THREE.Mesh(standGeo, standMat);
+      stand.position.y = 0.28;
+      group.add(stand);
+
+      const isCassette = entry.category === 'cassette';
+      const itemMat = new THREE.MeshStandardMaterial({
+        color: isCassette ? 0x38bdf8 : 0xf5b942,
+        emissive: isCassette ? 0x0ea5e9 : 0xd97706,
+        emissiveIntensity: 1.4,
+        roughness: 0.4,
+        metalness: 0.35,
+      });
+      const itemMesh = new THREE.Mesh(isCassette ? cassetteGeo : noteGeo, itemMat);
+      itemMesh.position.y = isCassette ? 0.64 : 0.6;
+      itemMesh.rotation.y = 0.35;
+      group.add(itemMesh);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: isCassette ? 0x38bdf8 : 0xfbbf24,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.58;
+      group.add(ring);
+
+      const hitProxy = new THREE.Mesh(proxyGeo, proxyMat);
+      hitProxy.position.y = 0.65;
+      hitProxy.userData = { interactId: entry.id, kind: 'lore_item' };
+      group.add(hitProxy);
+
+      this.scene.add(group);
+      this.interactableProxies.push(hitProxy);
+      this.loreNodes.push({
+        id: entry.id,
+        code: entry.code,
+        title: entry.title,
+        category: entry.category,
+        taken: false,
+        group,
+        hitProxy,
+      });
+    }
+  }
+
+  private buildZoneArtifacts(groundY: (x: number, z: number) => number) {
+    const coreGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const ringGeo = new THREE.TorusGeometry(0.38, 0.03, 8, 22);
+    const proxyGeo = new THREE.BoxGeometry(1.3, 1.5, 1.3);
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    for (const artId of ZONE_ARTIFACT_LIST) {
+      const spec = ZONE_ARTIFACTS[artId];
+      const gx = spec.spawnPos.x;
+      const gz = spec.spawnPos.z;
+      const gy = groundY(gx, gz);
+      const group = new THREE.Group();
+      group.position.set(gx, gy, gz);
+
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: spec.colorInt,
+        emissive: spec.colorInt,
+        emissiveIntensity: 2.3,
+        roughness: 0.2,
+        metalness: 0.45,
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = 0.85;
+      group.add(core);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: spec.colorInt,
+        transparent: true,
+        opacity: 0.78,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = 0.85;
+      ring.rotation.x = Math.PI / 3;
+      group.add(ring);
+
+      const hitProxy = new THREE.Mesh(proxyGeo, proxyMat);
+      hitProxy.position.y = 0.85;
+      hitProxy.userData = { interactId: `artifact_${spec.id}`, kind: 'zone_artifact', artifactId: spec.id };
+      group.add(hitProxy);
+
+      this.scene.add(group);
+      this.interactableProxies.push(hitProxy);
+      this.artifactNodes.push({
+        id: spec.id,
+        taken: false,
+        group,
+        core,
+        ring,
+        baseY: 0.85,
+      });
+    }
+  }
+
+  private buildPeerHorrorWorldProps(groundY: (x: number, z: number) => number) {
+    // 1. Dormant "Sleeper" Nests (4 composite crouched tendrils + pulsing bio-core)
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x262924, roughness: 0.9, metalness: 0.15 });
+    const tendrilGeo = new THREE.CylinderGeometry(0.04, 0.08, 1.05, 6);
+    const torsoGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.88, 8);
+    const headGeo = new THREE.DodecahedronGeometry(0.24, 0);
+
+    for (const spec of SLEEPER_NEST_SPECS) {
+      const gy = groundY(spec.x, spec.z);
+      const group = new THREE.Group();
+      group.position.set(spec.x, gy, spec.z);
+
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.55,
+        roughness: 0.35,
+      });
+      const torso = new THREE.Mesh(torsoGeo, bodyMat);
+      torso.position.y = 0.54;
+      torso.rotation.x = 0.45;
+      group.add(torso);
+
+      const head = new THREE.Mesh(headGeo, coreMat);
+      head.position.set(0, 0.92, 0.22);
+      group.add(head);
+
+      for (let t = 0; t < 4; t++) {
+        const ang = (t / 4) * Math.PI * 2 + 0.4;
+        const limb = new THREE.Mesh(tendrilGeo, bodyMat);
+        limb.position.set(Math.cos(ang) * 0.36, 0.45, Math.sin(ang) * 0.36);
+        limb.rotation.z = Math.cos(ang) * 0.55;
+        limb.rotation.x = Math.sin(ang) * 0.55;
+        group.add(limb);
+      }
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.85, 22), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.05;
+      group.add(ring);
+
+      this.scene.add(group);
+      this.sleeperNodes.push({
+        id: spec.id,
+        label: spec.label,
+        x: spec.x,
+        z: spec.z,
+        awake: false,
+        stunnedTimer: 0,
+        attackCooldown: 0,
+        group,
+        coreMat,
+        ringMat,
+      });
+    }
+
+    // 2. Synchronized Bio-Scan Security Vaults (floor ring + steel bio-locker + vertical scan cylinder)
+    const vaultMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.72 });
+    const vaultGeo = new THREE.BoxGeometry(1.15, 1.65, 0.75);
+    const beamGeo = new THREE.CylinderGeometry(2.35, 2.35, 2.4, 24, 1, true);
+
+    for (const spec of BIOSCAN_VAULT_SPECS) {
+      const gy = groundY(spec.x, spec.z);
+      const group = new THREE.Group();
+      group.position.set(spec.x, gy, spec.z);
+
+      const crateMesh = new THREE.Mesh(vaultGeo, vaultMat);
+      crateMesh.position.set(0, 0.82, -1.6);
+      group.add(crateMesh);
+
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(1.2, 0.14, 0.8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.8 }),
+      );
+      trim.position.set(0, 1.56, -1.6);
+      group.add(trim);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(spec.radius - 0.16, spec.radius, 32), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.06;
+      group.add(ring);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 1.25;
+      group.add(beam);
+
+      this.scene.add(group);
+      this.bioScanNodes.push({
+        id: spec.id,
+        group,
+        ringMat,
+        beamMat,
+        crateMesh,
+      });
+    }
+
+    // 3. Optional "Greed" Contraband Pripyat Black-Box Data Cores
+    const caseGeo = new THREE.BoxGeometry(0.62, 0.44, 0.48);
+    const handleGeo = new THREE.BoxGeometry(0.28, 0.07, 0.08);
+    const proxyGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    for (const spec of CONTRABAND_CORE_SPECS) {
+      const gy = groundY(spec.x, spec.z);
+      const group = new THREE.Group();
+      group.position.set(spec.x, gy, spec.z);
+
+      const caseMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.45, metalness: 0.55 });
+      const box = new THREE.Mesh(caseGeo, caseMat);
+      box.position.y = 0.24;
+      group.add(box);
+
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.64, 0.08, 0.5),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.4 }),
+      );
+      stripe.position.y = 0.26;
+      group.add(stripe);
+
+      const handle = new THREE.Mesh(handleGeo, vaultMat);
+      handle.position.y = 0.5;
+      group.add(handle);
+
+      const hitProxy = new THREE.Mesh(proxyGeo, proxyMat);
+      hitProxy.position.y = 0.55;
+      hitProxy.userData = { interactId: `contraband_${spec.id}`, kind: 'contraband', coreId: spec.id };
+      group.add(hitProxy);
+
+      this.scene.add(group);
+      this.interactableProxies.push(hitProxy);
+      this.contrabandNodes.push({
+        id: spec.id,
+        label: spec.label,
+        x: spec.x,
+        z: spec.z,
+        taken: false,
+        group,
+        hitProxy,
+      });
+    }
+
+    // 4. CCTV Security Desk Console ("Man in the Chair") near Substation Courtyard
+    const deskY = groundY(CCTV_SECURITY_DESK_POS.x, CCTV_SECURITY_DESK_POS.z);
+    const deskGroup = new THREE.Group();
+    deskGroup.position.set(CCTV_SECURITY_DESK_POS.x, deskY, CCTV_SECURITY_DESK_POS.z);
+    deskGroup.rotation.y = 0.55;
+
+    const deskBody = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.92, 0.88), vaultMat);
+    deskBody.position.y = 0.46;
+    deskGroup.add(deskBody);
+
+    const screenMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.65,
+      roughness: 0.25,
+    });
+    for (const sx of [-0.46, 0.42]) {
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.36), bodyMat);
+      monitor.position.set(sx, 1.16, -0.08);
+      deskGroup.add(monitor);
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.36), screenMat);
+      glass.position.set(sx, 1.16, 0.11);
+      deskGroup.add(glass);
+    }
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.6, 6), vaultMat);
+    mast.position.set(0.78, 1.5, -0.32);
+    deskGroup.add(mast);
+
+    const deskProxy = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.0, 1.8), proxyMat);
+    deskProxy.position.y = 1.0;
+    deskProxy.userData = { interactId: 'security_desk', kind: 'security_desk' };
+    deskGroup.add(deskProxy);
+    this.scene.add(deskGroup);
+    this.interactableProxies.push(deskProxy);
+
+    // 5. 3D Psy-Emission Phantom Stalker (dissolves under direct flashlight)
+    const phantomGroup = new THREE.Group();
+    const phantomMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+    });
+    const pTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 1.35, 8), phantomMat);
+    pTorso.position.y = 1.15;
+    phantomGroup.add(pTorso);
+    const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), phantomMat);
+    pHead.position.y = 1.98;
+    phantomGroup.add(pHead);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf0abfc });
+    for (const ex of [-0.07, 0.07]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat);
+      eye.position.set(ex, 2.0, 0.19);
+      phantomGroup.add(eye);
+    }
+    phantomGroup.visible = false;
+    this.scene.add(phantomGroup);
+    this.phantomNode = {
+      group: phantomGroup,
+      active: false,
+      x: 0,
+      z: 0,
+      lifeSec: 0,
+      respawnCooldown: 12,
+    };
+
+    // 6. Seeded Dynamic Sector Barricades container
+    this.scene.add(this.dynamicBarricadesGroup);
+    this.rebuildSectorBarricades();
+  }
+
+  private rebuildSectorBarricades() {
+    while (this.dynamicBarricadesGroup.children.length > 0) {
+      this.dynamicBarricadesGroup.remove(this.dynamicBarricadesGroup.children[0]);
+    }
+    const spec = SECTOR_LAYOUT_VARIANTS[this.layoutVariant] ?? SECTOR_LAYOUT_VARIANTS.standard_grid;
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x52585e, roughness: 0.92, metalness: 0.08 });
+    const hazardMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72, metalness: 0.2 });
+
+    for (const bar of spec.barricades) {
+      const gy = this.terrain3d.storage.getHeightAt(bar.x, bar.z);
+      const grp = new THREE.Group();
+      grp.position.set(bar.x, gy, bar.z);
+      grp.rotation.y = bar.rotY;
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(bar.length, 0.85, 0.72), concreteMat);
+      base.position.y = 0.42;
+      grp.add(base);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(bar.length - 0.15, 0.38, 0.42), concreteMat);
+      cap.position.y = 1.02;
+      grp.add(cap);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(bar.length - 0.2, 0.14, 0.46), hazardMat);
+      stripe.position.y = 0.96;
+      grp.add(stripe);
+
+      this.dynamicBarricadesGroup.add(grp);
+    }
+  }
+
+  private buildDiegeticWayfinding(groundY: (x: number, z: number) => number) {
+    // 1. Painted Soviet Stencil Wall/Post Direction Signs around Sector 4 Courtyard
+    const createSignTexture = (headline: string, arrow: string, accent: string) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 96;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#181c1a';
+        ctx.fillRect(0, 0, 256, 96);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(4, 4, 248, 88);
+        ctx.fillStyle = accent;
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText(arrow, 16, 40);
+        ctx.fillStyle = '#ecebe2';
+        ctx.font = 'bold 22px monospace';
+        ctx.fillText(headline, 16, 74);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const signSpecs: Array<{ x: number; z: number; rotY: number; headline: string; arrow: string; accent: string }> = [
+      { x: -6.2, z: 21.5, rotY: 0.4, headline: 'WORKSHOP', arrow: '<<< CRAFT', accent: '#f59e0b' },
+      { x: -16.5, z: 4.5, rotY: 0.7, headline: 'MOTOR POOL', arrow: '<<< TRUCK', accent: '#eab308' },
+      { x: 16.5, z: 4.5, rotY: -0.7, headline: 'HELIPAD', arrow: 'HELI >>>', accent: '#38bdf8' },
+      { x: 0.0, z: -12.0, rotY: 0.0, headline: 'LINE D-4', arrow: '^^^ METRO', accent: '#34d399' },
+      { x: 7.2, z: 20.5, rotY: -0.35, headline: 'POWER GRID', arrow: 'BREAKERS ^', accent: '#ef4444' },
+    ];
+
+    const postGeo = new THREE.CylinderGeometry(0.06, 0.07, 2.35, 8);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x3a3e40, roughness: 0.85, metalness: 0.5 });
+    const boardGeo = new THREE.BoxGeometry(1.75, 0.66, 0.08);
+    const bulbGeo = new THREE.SphereGeometry(0.11, 8, 8);
+
+    for (let i = 0; i < signSpecs.length; i++) {
+      const s = signSpecs[i];
+      const gy = groundY(s.x, s.z);
+      const grp = new THREE.Group();
+      grp.position.set(s.x, gy, s.z);
+      grp.rotation.y = s.rotY;
+
+      const post = new THREE.Mesh(postGeo, postMat);
+      post.position.y = 1.18;
+      grp.add(post);
+
+      const tex = createSignTexture(s.headline, s.arrow, s.accent);
+      const boardMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: new THREE.Color(s.accent),
+        emissiveMap: tex,
+        emissiveIntensity: 0.42,
+        roughness: 0.65,
+      });
+      const board = new THREE.Mesh(boardGeo, boardMat);
+      board.position.y = 2.08;
+      grp.add(board);
+
+      // Flickering emergency guide bulkhead lamp on top of sign post
+      const lampMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(s.accent),
+        emissive: new THREE.Color(s.accent),
+        emissiveIntensity: 1.8,
+      });
+      const bulb = new THREE.Mesh(bulbGeo, lampMat);
+      bulb.position.y = 2.48;
+      grp.add(bulb);
+      this.wayfindingGuideLights.push({ mat: lampMat, phase: i * 1.4 });
+
+      this.scene.add(grp);
+    }
+
+    // 2. Distant Signal Beacon over the Crafting Workshop (amber vertical shaft)
+    const wsGy = groundY(CRAFTING_WORKSHOP_LOCATION.x, CRAFTING_WORKSHOP_LOCATION.z);
+    const wsBeamGeo = new THREE.CylinderGeometry(0.16, 0.42, 22, 10, 1, true);
+    this.workshopBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const wsBeam = new THREE.Mesh(wsBeamGeo, this.workshopBeaconMat);
+    wsBeam.position.set(CRAFTING_WORKSHOP_LOCATION.x, wsGy + 11.5, CRAFTING_WORKSHOP_LOCATION.z);
+    this.scene.add(wsBeam);
+
+    // 3. Red Signal Beacons over offline Power Breakers (extinguish once repaired!)
+    const brkBeamGeo = new THREE.CylinderGeometry(0.12, 0.34, 18, 10, 1, true);
+    this.breakerBeaconMeshes = this.breakerPositions.map((bp) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.15,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const beam = new THREE.Mesh(brkBeamGeo, mat);
+      beam.position.set(bp.x, bp.y + 9.2, bp.z);
+      this.scene.add(beam);
+      return beam;
+    });
   }
 
   private setupWeatherParticles() {
@@ -1415,21 +2470,213 @@ export class ChernobylEngine {
     roomCode: string | null = null,
     fillWithBots = true,
     humanPlayerCount = 1,
+    runConfig: RunConfig = DEFAULT_RUN_CONFIG,
+    unlockedUpgrades: CareerUpgradeId[] = this.unlockedUpgrades,
   ) {
+    this.unlockedUpgrades = [...unlockedUpgrades];
     const modeRules = getPlayModeRules(playMode, humanPlayerCount, fillWithBots);
+    const diffCfg = DIFFICULTY_CONFIGS[runConfig.difficulty] ?? DIFFICULTY_CONFIGS.standard;
+    const opClass: OperatorClassId = runConfig.operatorClass ?? 'engineer';
+    const classDef = OPERATOR_CLASSES[opClass] ?? OPERATOR_CLASSES.engineer;
+    this.operatorClass = opClass;
+    this.runConfig = {
+      difficulty: runConfig.difficulty,
+      mutators: [...runConfig.mutators],
+      dailyDate: runConfig.dailyDate ?? null,
+      operatorClass: opClass,
+    };
     this.playMode = playMode;
     this.escapeMode = escapeMode;
     this.roomCode = playMode === 'multiplayer' ? roomCode : null;
     this.fillWithBots = fillWithBots;
-    this.strikeCooldownSec = modeRules.strikeCooldownSec;
-    this.weather = 'mist';
+    this.strikeCooldownSec = modeRules.strikeCooldownSec * diffCfg.strikeCooldownMult;
+    const isPermBlizzard = this.runConfig.mutators.includes('permanent_blizzard');
+    this.weather = isPermBlizzard ? 'ash_blizzard' : 'mist';
     this.weatherTimer = 68;
-    this.radiationTimeLeft = modeRules.radiationTimeSec;
+    this.radiationTimeLeft = Math.round(modeRules.radiationTimeSec * diffCfg.radiationTimeMult);
     this.vitals = {
       ...createInitialVitals(),
-      firstAidKits: modeRules.startingFirstAid,
-      antiRadMeds: modeRules.startingAntiRad,
+      firstAidKits: Math.max(0, modeRules.startingFirstAid + diffCfg.medsOffset + classDef.extraFirstAid),
+      antiRadMeds: Math.max(0, modeRules.startingAntiRad + diffCfg.medsOffset + classDef.extraAntiRad),
     };
+    const baseTactical = createInitialTacticalInventory(this.runConfig.difficulty);
+    this.tactical = {
+      flares: baseTactical.flares + classDef.extraFlares,
+      decoys: baseTactical.decoys,
+      doorWelders: baseTactical.doorWelders + classDef.extraDoorWelders,
+    };
+    this.gasMask = createInitialGasMask(opClass);
+    this.stealth = createInitialStealthState();
+    this.activeMinigame = null;
+    this.boltCooldownSec = 0;
+    this.recentImpulseNoise = 0;
+    this.hazardTriggerCooldown = 0;
+    this.creatureStunTimers.clear();
+    for (const b of this.thrownBolts) {
+      this.scene.remove(b.mesh);
+    }
+    this.thrownBolts = [];
+    for (const hn of this.hazardNodes) {
+      hn.runtime.dischargedTimer = 0;
+      hn.revealedSec = 0;
+    }
+    this.surgeTimeLeft = 0;
+    this.triggeredPackAwake = false;
+    this.triggeredSurge = false;
+    this.holdout = null;
+    this.loreFoundInRun = 0;
+    this.blowout = createInitialBlowoutState();
+    this.dynamoCooldownSec = 0;
+    this.dynamoFlashBoost = 0;
+    this.paBroadcast = null;
+    for (const fx of this.indoorFixtures) {
+      fx.ignitedAtSec = null;
+    }
+    this.ai?.setTacticalPingTarget(null);
+    for (const pm of this.pingMeshes.values()) {
+      this.scene.remove(pm.group);
+    }
+    this.pingMeshes.clear();
+    this.activePings = [];
+    this.blackBox = createInitialBlackBoxTelemetry();
+    this.lastCloseCallSec = -20;
+    this.wasInActiveBlowout = false;
+
+    // Clear active 3D flares / acoustic decoys from previous run
+    for (const lure of this.activeLures) {
+      this.scene.remove(lure.group);
+    }
+    this.activeLures = [];
+
+    // Clear welded door meshes
+    for (const weld of this.doorWelds.values()) {
+      weld.weldGroup.parent?.remove(weld.weldGroup);
+    }
+    this.doorWelds.clear();
+
+    // Reset lore pickups
+    for (const node of this.loreNodes) {
+      node.taken = false;
+      node.group.visible = true;
+    }
+
+    // Reset Zone depth systems (Artifacts, R-105 Field Radio & Mi-8 Drop, Grid Routing, Bandaging & Blood Drops, Mimic)
+    this.ownedArtifacts = [];
+    this.equippedArtifacts = [];
+    for (const an of this.artifactNodes) {
+      an.taken = false;
+      an.group.visible = true;
+    }
+    this.gridPowerMode = 'floodlights';
+    this.magLockBoostedDoors.clear();
+    this.radio = createInitialFieldRadioState();
+    if (this.supplyDropNode) {
+      const idx = this.interactableProxies.indexOf(this.supplyDropNode.hitProxy);
+      if (idx !== -1) this.interactableProxies.splice(idx, 1);
+      this.scene.remove(this.supplyDropNode.group);
+      this.supplyDropNode = null;
+    }
+    this.bandage = createInitialBandageState();
+    this.bandageWrapSoundAcc = 0;
+    for (const bd of this.bloodDrops) {
+      this.scene.remove(bd.mesh);
+    }
+    this.bloodDrops = [];
+    this.bloodDropAcc = 0;
+    this.mimicCooldownSec = 38 + Math.random() * 18;
+    this.mimicAlertTimer = 0;
+
+    // Reset all 10 Peer-Inspired Survival Horror Systems
+    const hasVelesUpgrade = this.unlockedUpgrades.includes('gear_veles_blueprint');
+    const hasReinforcedSeals = this.unlockedUpgrades.includes('gear_reinforced_seals');
+    const hasHeavyHarness = this.unlockedUpgrades.includes('gear_heavy_harness');
+    const runSeed = this.runConfig.dailyDate
+      ? this.runConfig.dailyDate.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 1986)
+      : Math.floor(Date.now() / 1000) + escapeMode.length * 97;
+    const seeded = selectRunLayoutAndContracts(runSeed);
+    this.layoutVariant = seeded.layoutVariant;
+    this.contracts = seeded.contracts;
+    this.rebuildSectorBarricades();
+
+    this.adaptiveAi = createInitialAdaptiveStalkerState();
+    this.psy = createInitialPsySanityState(opClass === 'medic' ? 2 : 1);
+    this.rig = createInitialOperatorRigState(opClass, this.unlockedUpgrades);
+    this.detectorTier = hasVelesUpgrade ? 'veles' : 'echo';
+    this.detectorActive = false;
+    this.detectorState = createInitialDetectorState(this.detectorTier);
+    this.detectorBeepAcc = 0;
+    this.contrabandCount = 0;
+    this.encumbrance = computeEncumbranceState({
+      craftedPartsCount: 0,
+      contrabandCount: 0,
+      salvageCount: 0,
+      hasHeavyHarness,
+    });
+    this.bioScans = createInitialBioScanVaults();
+    this.bioScanPulseAcc = 0;
+    this.sleepersSummary = createInitialSleeperSummary();
+    this.gearWear = createInitialGearWearState(hasReinforcedSeals);
+    this.cctvFeeds = createInitialCctvFeeds();
+    this.cctvFloodlightCooldowns.clear();
+    this.cctvMagLockCooldowns.clear();
+    this.lockerRipCooldownSec = 0;
+    this.arsenal = createInitialArsenalState();
+    this.lockerStashes = createInitialLockerWeaponStashes();
+    this.weaponRecoil = 0;
+    this.muzzleFlashTimer = 0;
+    for (const tr of this.tracers) {
+      this.scene.remove(tr.line);
+      tr.line.geometry.dispose();
+      tr.mat.dispose();
+    }
+    this.tracers = [];
+    for (const ln of this.lockerNodes) {
+      ln.doorOpenTimer = 0;
+      ln.doorPivot.rotation.y = 0;
+      if (ln.gunProp) ln.gunProp.visible = true;
+      ln.badgeMat.color.setHex(0xf59e0b);
+      ln.badgeMat.emissive.setHex(0xd97706);
+      ln.badgeMat.emissiveIntensity = 1.8;
+    }
+    this.sleeperHp.clear();
+    for (const vis of this.creatureVisuals.values()) {
+      vis.group.rotation.x = 0;
+      vis.group.rotation.z = 0;
+    }
+
+    for (const s of this.sleeperNodes) {
+      this.sleeperHp.set(s.id, SLEEPER_NEST_MAX_HP);
+      s.group.visible = true;
+      s.awake = false;
+      s.stunnedTimer = 0;
+      s.attackCooldown = 0;
+      s.coreMat.color.setHex(0xd97706);
+      s.coreMat.emissive.setHex(0xd97706);
+      s.coreMat.emissiveIntensity = 0.55;
+      s.ringMat.color.setHex(0xf59e0b);
+      s.ringMat.opacity = 0.22;
+    }
+    for (const b of this.bioScanNodes) {
+      b.ringMat.color.setHex(0x38bdf8);
+      b.ringMat.opacity = 0.58;
+      b.beamMat.color.setHex(0x38bdf8);
+      b.beamMat.opacity = 0.08;
+    }
+    for (const cn of this.contrabandNodes) {
+      cn.taken = false;
+      cn.group.visible = true;
+    }
+    for (const mine of this.tripwireMines) {
+      this.scene.remove(mine.group);
+    }
+    this.tripwireMines = [];
+    if (this.phantomNode) {
+      this.phantomNode.active = false;
+      this.phantomNode.group.visible = false;
+      this.phantomNode.lifeSec = 0;
+      this.phantomNode.respawnCooldown = 10;
+    }
+
     this.stamina = 100;
     this.flashlightOn = true;
     this.flashlightBattery = 100;
@@ -1447,7 +2694,9 @@ export class ChernobylEngine {
       this.scene.remove(this.endingFlashLight);
       this.endingFlashLight = null;
     }
-    this.lastEventBanner = `${modeRules.label} · Target: ${ESCAPE_MODE_INFO[escapeMode].vehicleName} (${ESCAPE_MODE_INFO[escapeMode].zoneName})`;
+    const diffTag = this.runConfig.difficulty !== 'standard' ? ` · ${diffCfg.label.toUpperCase()}` : '';
+    const dailyTag = this.runConfig.dailyDate ? ` · DAILY ${this.runConfig.dailyDate}` : '';
+    this.lastEventBanner = `${modeRules.label}${diffTag}${dailyTag} · Target: ${ESCAPE_MODE_INFO[escapeMode].vehicleName}`;
     this.bannerTimer = 6.0;
     this.yaw = 0; // Facing North (-Z) straight toward Sector 4 Courtyard & Reactor No. 4 landmark
     this.pitch = -0.02;
@@ -1490,6 +2739,19 @@ export class ChernobylEngine {
     this.physics = new FacilityPhysicsWorld(0, 26, groundY);
     this.buildingColliders.forEach((o) => this.physics.addStaticBox(o));
     this.staticPropColliders.forEach((o) => this.physics.addStaticBox(o));
+    const layoutSpec = SECTOR_LAYOUT_VARIANTS[this.layoutVariant] ?? SECTOR_LAYOUT_VARIANTS.standard_grid;
+    for (const bar of layoutSpec.barricades) {
+      const gyBar = groundY(bar.x, bar.z);
+      this.physics.addStaticBox({
+        x: bar.x,
+        y: gyBar + 0.6,
+        z: bar.z,
+        hx: bar.length / 2,
+        hy: 0.7,
+        hz: 0.42,
+        rotY: bar.rotY,
+      });
+    }
 
     // Reset openable building doors & register JoltPhysics kinematic door colliders
     for (const door of this.doors) {
@@ -1563,9 +2825,9 @@ export class ChernobylEngine {
     this.syncBreakersVisual();
     this.positionExtractionBeacon(escapeMode);
     this.syncEscapePartsVisual();
-    this.applyWeatherVisuals('mist');
+    this.applyWeatherVisuals(this.weather);
 
-    // Clear previous bot meshes & rebuild Yuka AI Director with exact mode bot count
+    // Clear previous bot meshes & rebuild Yuka AI Director with exact mode bot count + Difficulty/Mutator creature pack
     for (const v of this.botVisuals.values()) {
       this.scene.remove(v.group);
     }
@@ -1575,9 +2837,65 @@ export class ChernobylEngine {
       this.aiAvoidanceZones.length > 0
         ? this.aiAvoidanceZones
         : this.buildingColliders.map((o) => ({ x: o.x, z: o.z, radius: Math.max(o.hx, o.hz) + 1.2 }));
-    this.ai = new SectorAiDirector(yukaObs, modeRules.botCount > 0, CREATURE_PACK_SPECS, modeRules.botCount);
 
-    // Register all 4 Anomaly Creatures as real JoltPhysics dynamic rigid bodies & sync visuals
+    const baseSpecs = CREATURE_PACK_SPECS.map((s) => ({
+      ...s,
+      patrolSpeed: s.patrolSpeed * diffCfg.creatureSpeedMult,
+      chaseSpeed: s.chaseSpeed * diffCfg.creatureSpeedMult,
+      lungeSpeed: s.lungeSpeed * diffCfg.creatureSpeedMult,
+      damage: Math.round(s.damage * diffCfg.creatureDamageMult),
+    }));
+
+    const doubleStalkers = this.runConfig.mutators.includes('double_stalkers');
+    const extraSpecs = doubleStalkers
+      ? [
+          {
+            id: 'creature_wraith_beta',
+            archetype: 'spike_wraith' as const,
+            name: 'Ash Rebar Stalker',
+            spawnX: -28,
+            spawnZ: 8,
+            patrolSpeed: 3.7 * diffCfg.creatureSpeedMult,
+            chaseSpeed: 5.5 * diffCfg.creatureSpeedMult,
+            lungeSpeed: 8.9 * diffCfg.creatureSpeedMult,
+            damage: Math.round(40 * diffCfg.creatureDamageMult),
+            canOpenDoors: false,
+          },
+          {
+            id: 'creature_jaw_beta',
+            archetype: 'jaw_fiend' as const,
+            name: 'Irradiated Maw Stalker',
+            spawnX: 28,
+            spawnZ: 10,
+            patrolSpeed: 3.5 * diffCfg.creatureSpeedMult,
+            chaseSpeed: 5.2 * diffCfg.creatureSpeedMult,
+            lungeSpeed: 8.4 * diffCfg.creatureSpeedMult,
+            damage: Math.round(46 * diffCfg.creatureDamageMult),
+            canOpenDoors: false,
+          },
+        ]
+      : [];
+
+    const activeSpecs = [...baseSpecs, ...extraSpecs];
+    const activeIds = new Set(activeSpecs.map((s) => s.id));
+
+    // Lazily create visuals for extra Double Stalkers & toggle visibility cleanly
+    for (const s of extraSpecs) {
+      if (!this.creatureVisuals.has(s.id)) {
+        const vis = buildCreatureModel(s.archetype, this.mats, this.charMats);
+        vis.group.position.set(s.spawnX, groundY(s.spawnX, s.spawnZ), s.spawnZ);
+        this.scene.add(vis.group);
+        this.creatureVisuals.set(s.id, vis);
+        void hydrateCreatureWithRealModel(vis, this.mats, this.charMats, this.isSoftwareGl);
+      }
+    }
+    for (const [cid, vis] of this.creatureVisuals.entries()) {
+      vis.group.visible = activeIds.has(cid);
+    }
+
+    this.ai = new SectorAiDirector(yukaObs, modeRules.botCount > 0, activeSpecs, modeRules.botCount);
+
+    // Register all active Anomaly Creatures as real JoltPhysics dynamic rigid bodies & sync visuals
     for (const c of this.ai.creatures) {
       const radius = c.archetype === 'flayed_goliath' ? 0.78 : c.archetype === 'spike_wraith' ? 0.68 : 0.72;
       const mass = c.archetype === 'flayed_goliath' ? 220 : 165;
@@ -1652,6 +2970,19 @@ export class ChernobylEngine {
     const pz = this.physics?.playerBody.position.z ?? 26;
     const py = this.terrain3d.storage.getHeightAt(px, pz);
     this.endingOrigin.set(px, py, pz);
+    this.blackBox = {
+      ...this.blackBox,
+      events: [
+        ...this.blackBox.events,
+        {
+          t: Math.round(this.elapsedSec),
+          x: Math.round(px * 10) / 10,
+          z: Math.round(pz * 10) / 10,
+          kind: isVictoryEnding(kind) ? 'escape' : 'death',
+          label: isVictoryEnding(kind) ? 'Extracted' : this.causeOfDeath ?? 'KIA',
+        },
+      ],
+    };
 
     // Pick nearest anomaly creature for gameover_creature dramatic loom shot
     let nearestId: string | null = null;
@@ -1940,16 +3271,304 @@ export class ChernobylEngine {
   }
 
   public useFirstAidKit(): string {
-    const res = applyFirstAid(this.vitals);
-    this.vitals = res.vitals;
-    if (res.used) {
-      this.audio.playMedkit();
-      this.setBanner(res.message);
-    } else {
-      this.setBanner(res.message);
+    if (this.phase !== 'playing') return 'Not active.';
+    if (this.bandage.active) {
+      return 'Already bandaging wounds...';
     }
+    if (this.vitals.firstAidKits <= 0) {
+      const msg = 'No First-Aid Kits left — craft one at the Workshop or call an Mi-8 Supply Drop (121.5 MHz).';
+      this.setBanner(msg);
+      this.emitHud();
+      return msg;
+    }
+    if (this.vitals.status === 'alive' && this.vitals.health >= 100 && !this.bandage.bleeding) {
+      const msg = 'Vitals already at 100% — no bandaging required.';
+      this.setBanner(msg);
+      this.emitHud();
+      return msg;
+    }
+    this.bandage = {
+      ...this.bandage,
+      active: true,
+      progressSec: 0,
+    };
+    this.bandageWrapSoundAcc = 0;
+    this.audio.playBandageWrap();
+    const msg = `Wrapping field bandage (${this.bandage.totalSec.toFixed(1)}s) — stay slow, sprinting cancels!`;
+    this.setBanner(msg);
     this.emitHud();
-    return res.message;
+    return msg;
+  }
+
+  public toggleArtifactBelt(id: ZoneArtifactId): { ok: boolean; message: string } {
+    if (this.phase !== 'playing') return { ok: false, message: 'Not active.' };
+    const wasEquipped = this.equippedArtifacts.includes(id);
+    const nextEquipped = toggleArtifactOnBelt(this.ownedArtifacts, this.equippedArtifacts, id);
+    const changed =
+      nextEquipped.length !== this.equippedArtifacts.length ||
+      nextEquipped.some((v, i) => v !== this.equippedArtifacts[i]);
+    this.equippedArtifacts = nextEquipped;
+    const spec = ZONE_ARTIFACTS[id];
+    const message = !changed
+      ? `${spec.name} is not in your inventory.`
+      : wasEquipped
+        ? `Unequipped ${spec.name} from belt.`
+        : `Belted ${spec.name}: ${spec.perkText} (${spec.drawbackText}).`;
+    if (changed) {
+      this.audio.playRadioChirp();
+    }
+    this.setBanner(message);
+    this.emitHud();
+    return { ok: changed, message };
+  }
+
+  public setGridPowerMode(mode: GridPowerMode): { ok: boolean; message: string } {
+    if (this.phase !== 'playing') return { ok: false, message: 'Not active.' };
+    const powered = this.breakers.filter(Boolean).length;
+    if (powered <= 0) {
+      const msg = 'Substation Power Routing requires at least 1 energized Power Breaker.';
+      this.audio.playRadioChirp();
+      this.setBanner(msg);
+      this.emitHud();
+      return { ok: false, message: msg };
+    }
+    this.gridPowerMode = mode;
+    this.audio.playGridRouteSwitch();
+    this.syncBreakersVisual();
+
+    if (mode === 'mag_locks') {
+      let lockedCount = 0;
+      this.magLockBoostedDoors.clear();
+      for (const door of this.doors) {
+        if (door.isOpen) {
+          door.isOpen = false;
+          lockedCount++;
+        }
+        this.magLockBoostedDoors.add(door.id);
+        door.lampMat.color.setHex(0x38bdf8);
+        door.lampMat.emissive.setHex(0x0284c7);
+      }
+      const msg = `SUBSTATION ROUTED: Door Mag-Locks ENGAGED (${lockedCount} open door(s) remotely sealed with EM locks).`;
+      this.setBanner(msg);
+      this.callbacks.onSystemChat?.(msg);
+      this.emitHud();
+      return { ok: true, message: msg };
+    }
+
+    // Restore standard amber/green lamps when leaving mag_locks
+    this.magLockBoostedDoors.clear();
+    for (const door of this.doors) {
+      door.lampMat.color.setHex(door.isOpen ? 0x46c97d : 0xe6a12e);
+      door.lampMat.emissive.setHex(door.isOpen ? 0x2ea660 : 0xc97b14);
+    }
+
+    if (mode === 'evac_overcharge') {
+      if (this.holdout?.active) {
+        const reduced = Math.max(4, Math.round(this.holdout.remainingSec * 0.7));
+        this.holdout = { ...this.holdout, remainingSec: reduced };
+      }
+      const msg = 'SUBSTATION ROUTED: Extraction Overcharge ONLINE (-30% Phase III Holdout duration).';
+      this.setBanner(msg);
+      this.callbacks.onSystemChat?.(msg);
+      this.emitHud();
+      return { ok: true, message: msg };
+    }
+
+    const msg = 'SUBSTATION ROUTED: Courtyard Floodlights BOOSTED (Anomalies slowed -22% outdoors).';
+    this.setBanner(msg);
+    this.callbacks.onSystemChat?.(msg);
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public setRadioFrequency(freqMhz: number) {
+    const clamped = Math.max(100, Math.min(125, Math.round(freqMhz * 10) / 10));
+    const evalRes = evaluateRadioSignal(clamped);
+    this.radio = {
+      ...this.radio,
+      frequencyMhz: clamped,
+    };
+    this.audio.playRadioStaticTune(evalRes.signalStrength);
+    this.emitHud();
+  }
+
+  public scanRadioIntel(): string {
+    if (this.phase !== 'playing') return 'Radio offline.';
+    const evalRes = evaluateRadioSignal(this.radio.frequencyMhz);
+    if (!evalRes.locked || !evalRes.channel) {
+      const msg = `R-105 (${this.radio.frequencyMhz.toFixed(1)} MHz): Static only — tune to 104.2, 114.8, or 121.5 MHz.`;
+      this.audio.playRadioStaticTune(0.1);
+      this.setBanner(msg);
+      this.emitHud();
+      return msg;
+    }
+
+    if (evalRes.channel.id === 'safe_codes') {
+      const codes = this.vaultSafes.map((safe, idx) => {
+        const d1 = ((idx * 3 + 2) % 9) + 1;
+        const d2 = ((idx * 5 + 4) % 9) + 1;
+        const d3 = ((idx * 7 + 6) % 9) + 1;
+        return `${safe.label}: ${d1}-${d2}-${d3}${safe.opened ? ' (OPEN)' : ''}`;
+      });
+      this.radio = {
+        ...this.radio,
+        interceptedSafeCodes: codes,
+      };
+      this.audio.playRadioStaticTune(1.0);
+      const msg = `R-105 INTERCEPT [104.2 MHz]: Vault cipher decoded — ${codes.join(' · ')}`;
+      this.setBanner(msg);
+      this.callbacks.onSystemChat?.(msg);
+      this.emitHud();
+      return msg;
+    }
+
+    if (evalRes.channel.id === 'patrol_intel') {
+      const px = this.physics?.playerBody.position.x ?? 0;
+      const pz = this.physics?.playerBody.position.z ?? 26;
+      let nearestName = 'Unknown Stalker';
+      let nearestDist = Infinity;
+      let nearestBearing = 'N';
+      for (const c of this.ai?.creatures ?? []) {
+        const d = Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestName = c.name;
+          nearestBearing = getCompassBearing(px, pz, c.vehicle.position.x, c.vehicle.position.z);
+        }
+      }
+      const intel = `${nearestName} tracked ${Math.round(nearestDist)}m ${nearestBearing} (${this.ai?.creatures.length ?? 4} active contacts)`;
+      this.radio = {
+        ...this.radio,
+        lastPatrolIntel: intel,
+      };
+      this.audio.playRadioStaticTune(1.0);
+      const msg = `R-105 PATROL SCAN [114.8 MHz]: ${intel}.`;
+      this.setBanner(msg);
+      this.callbacks.onSystemChat?.(msg);
+      this.emitHud();
+      return msg;
+    }
+
+    return this.callMi8SupplyDrop();
+  }
+
+  public callMi8SupplyDrop(): string {
+    if (this.phase !== 'playing') return 'Radio offline.';
+    if (this.radio.supplyDropCalled) {
+      const msg = this.radio.supplyDropLooted
+        ? 'Mi-8 Emergency Supply Drop already recovered this run.'
+        : 'Mi-8 Supply Crate already on-station at Sector 4 Courtyard — follow the crimson smoke flare!';
+      this.setBanner(msg);
+      this.emitHud();
+      return msg;
+    }
+
+    // Lock tuner onto 121.5 MHz guard band
+    const dropX = 8;
+    const dropZ = 12;
+    const gy = this.terrain3d.storage.getHeightAt(dropX, dropZ);
+    const group = new THREE.Group();
+    group.position.set(dropX, gy, dropZ);
+
+    const crateGroup = new THREE.Group();
+    crateGroup.position.y = 22;
+    const crateMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.78, 0.86),
+      new THREE.MeshStandardMaterial({ color: 0x4d5d3b, roughness: 0.7, metalness: 0.35 }),
+    );
+    crateMesh.position.y = 0.39;
+    crateGroup.add(crateMesh);
+
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.14, 0.89),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.5 }),
+    );
+    stripe.position.y = 0.44;
+    crateGroup.add(stripe);
+
+    const chuteGroup = new THREE.Group();
+    chuteGroup.position.y = 2.6;
+    const canopy = new THREE.Mesh(
+      new THREE.SphereGeometry(1.65, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.9, side: THREE.DoubleSide }),
+    );
+    chuteGroup.add(canopy);
+    crateGroup.add(chuteGroup);
+
+    const hitProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 1.6, 1.8),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hitProxy.position.y = 0.8;
+    hitProxy.userData = { interactId: 'mi8_supply_drop', kind: 'supply_drop' };
+    group.add(hitProxy);
+    group.add(crateGroup);
+
+    // Tall crimson flare smoke beacon column visible across the courtyard (no extra dynamic PointLight)
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const smokeColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.95, 16, 12, 1, true), smokeMat);
+    smokeColumn.position.y = 8;
+    group.add(smokeColumn);
+
+    this.scene.add(group);
+    this.interactableProxies.push(hitProxy);
+    this.supplyDropNode = {
+      group,
+      crateGroup,
+      chuteGroup,
+      smokeColumn,
+      smokeMat,
+      hitProxy,
+      x: dropX,
+      z: dropZ,
+      groundY: gy,
+      altitude: 22,
+      landed: false,
+      looted: false,
+      flareTimer: 32,
+    };
+
+    // Add a real acoustic/flare lure so nearby anomalies are drawn to the crimson smoke!
+    const lureGrp = new THREE.Group();
+    lureGrp.position.set(dropX, gy + 0.08, dropZ);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 1.8, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    lureGrp.add(ring);
+    this.scene.add(lureGrp);
+    this.activeLures.push({
+      id: `mi8_drop_lure_${Date.now()}`,
+      kind: 'flare',
+      x: dropX,
+      z: dropZ,
+      radius: 46,
+      timeLeft: 26,
+      group: lureGrp,
+      ringMat,
+      chirpAcc: 0,
+    });
+
+    this.radio = {
+      ...this.radio,
+      frequencyMhz: 121.5,
+      supplyDropCalled: true,
+      supplyDropActive: true,
+      supplyDropPos: { x: dropX, z: dropZ },
+    };
+
+    this.audio.playSupplyDropFlare();
+    this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 78);
+    const msg = 'MI-8 EMERGENCY DROP INBOUND [121.5 MHz] — Follow the crimson flare to Central Courtyard! Watch out: anomalies heard the rotor!';
+    this.setBanner(msg);
+    this.callbacks.onSystemChat?.(msg);
+    this.emitHud();
+    return msg;
   }
 
   public useAntiRadMedicine(): string {
@@ -1964,6 +3583,231 @@ export class ChernobylEngine {
     }
     this.emitHud();
     return res.message;
+  }
+
+  public setUnlockedUpgrades(upgrades: CareerUpgradeId[]) {
+    this.unlockedUpgrades = [...upgrades];
+    if (upgrades.includes('gear_veles_blueprint')) {
+      this.detectorTier = 'veles';
+    }
+    this.rig = createInitialOperatorRigState(this.operatorClass, this.unlockedUpgrades);
+    this.emitHud();
+  }
+
+  public usePsyBlock(): string {
+    if (this.phase !== 'playing') return 'Not active.';
+    const res = consumePsyBlockPill(this.psy);
+    this.psy = res.next;
+    if (res.used) {
+      if (this.phantomNode?.active) {
+        this.phantomNode.active = false;
+        this.phantomNode.group.visible = false;
+        this.audio.playPhantomVanish();
+      }
+      this.audio.playMedkit();
+    }
+    this.setBanner(res.message);
+    this.emitHud();
+    return res.message;
+  }
+
+  public useMaintenanceKit(): string {
+    if (this.phase !== 'playing') return 'Not active.';
+    const res = performFieldMaintenance(this.gearWear, false);
+    this.gearWear = res.next;
+    if (res.repaired) {
+      this.audio.playMaintenanceSfx();
+    }
+    this.setBanner(res.message);
+    this.emitHud();
+    return res.message;
+  }
+
+  public workshopBenchTuneUp(): { ok: boolean; message: string } {
+    if (!this.isNearCraftingWorkshop()) {
+      this.notifyWorkshopRequired();
+      return { ok: false, message: 'Stand at the Crafting Workshop bench to perform a free tune-up.' };
+    }
+    const res = performFieldMaintenance(this.gearWear, true);
+    this.gearWear = res.next;
+    if (res.repaired) {
+      this.audio.playMaintenanceSfx();
+    }
+    this.setBanner(res.message);
+    this.emitHud();
+    return { ok: res.repaired, message: res.message };
+  }
+
+  public toggleDetector(): boolean {
+    if (this.phase !== 'playing' || this.stealth.hidingLockerId) return false;
+    this.detectorActive = !this.detectorActive;
+    this.audio.playFlashlightClick();
+    if (this.detectorActive) {
+      const label = this.detectorTier === 'veles' ? 'Veles Phosphor Scope (42m)' : 'Echo Audio Detector (26m)';
+      this.setBanner(`${label} RAISED [H] — Flashlight dimmed while scanning for Artifacts & Hazards.`);
+    } else {
+      this.setBanner('Anomaly Detector stowed [H].');
+    }
+    this.emitHud();
+    return this.detectorActive;
+  }
+
+  public activateOperatorRig(): boolean {
+    if (this.phase !== 'playing' || this.stealth.hidingLockerId || this.activeMinigame) return false;
+    const triggered = triggerOperatorRig(this.rig);
+    if (!triggered.fired) {
+      this.setBanner(`${this.rig.name} recharging (${Math.ceil(this.rig.cooldownSec)}s).`);
+      this.emitHud();
+      return false;
+    }
+    this.rig = triggered.next;
+    this.audio.playRigActivate(this.operatorClass);
+
+    const px = this.physics.playerBody.position.x;
+    const pz = this.physics.playerBody.position.z;
+
+    if (this.operatorClass === 'engineer') {
+      const mx = px - Math.sin(this.yaw) * 2.1;
+      const mz = pz - Math.cos(this.yaw) * 2.1;
+      const my = this.terrain3d.storage.getHeightAt(mx, mz);
+      const grp = new THREE.Group();
+      grp.position.set(mx, my + 0.08, mz);
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.28, 0.14, 10),
+        new THREE.MeshStandardMaterial({ color: 0xb45309, emissive: 0xf59e0b, emissiveIntensity: 1.9, metalness: 0.7 }),
+      );
+      grp.add(base);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.9, 2.1, 24),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      grp.add(ring);
+      this.scene.add(grp);
+      const stunSec = this.rig.upgraded ? 8.0 : 5.5;
+      this.tripwireMines.push({
+        id: `tripwire_${Date.now()}`,
+        x: mx,
+        z: mz,
+        timeLeft: 45,
+        stunSec,
+        group: grp,
+      });
+      this.setBanner(`ENGINEER RIG: Arc-Shock Tripwire armed (${stunSec.toFixed(1)}s stun)!`);
+    } else if (this.operatorClass === 'medic') {
+      const healAmt = this.rig.upgraded ? 42 : 28;
+      this.vitals = {
+        ...this.vitals,
+        health: Math.min(100, this.vitals.health + healAmt),
+        status: this.vitals.status === 'injured' ? 'alive' : this.vitals.status,
+        bleedoutTimer: 0,
+      };
+      if (this.rig.upgraded) {
+        this.bandage = { ...this.bandage, bleeding: false };
+      }
+      this.stamina = Math.min(100, this.stamina + 40);
+      this.psy = {
+        ...this.psy,
+        stability: Math.min(100, this.psy.stability + 35),
+      };
+      this.setBanner(`MEDIC RIG: Aerosol Stim-Mist (+${healAmt} HP, +35% Psy, +40 Stamina)!`);
+    } else {
+      // Pripyat Scout: Thermal Wall-Pulse reveals all hazards + auto-pings nearest stalker if upgraded
+      for (const hn of this.hazardNodes) {
+        hn.revealedSec = Math.max(hn.revealedSec, this.rig.upgraded ? 18 : 12);
+      }
+      if (this.rig.upgraded && this.ai?.creatures.length) {
+        let best = this.ai.creatures[0];
+        let bestD = Infinity;
+        for (const c of this.ai.creatures) {
+          const d = Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz);
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        this.dropCctvThermalPing(best.vehicle.position.x, best.vehicle.position.z, `THERMAL: ${best.name}`);
+      }
+      this.setBanner(`SCOUT RIG: Thermal Wall-Pulse ONLINE (${Math.round(this.rig.activeEffectSec)}s full-sector reveal)!`);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  public pulseCctvFloodlights(camId: string): string {
+    const cam = CCTV_CAMERAS.find((c) => c.id === camId);
+    if (!cam) return 'Invalid camera feed.';
+    const rem = this.cctvFloodlightCooldowns.get(camId) ?? 0;
+    if (rem > 0) return `Floodlight capacitor recharging (${Math.ceil(rem)}s).`;
+    this.cctvFloodlightCooldowns.set(camId, 28);
+    let stunned = 0;
+    for (const c of this.ai?.creatures ?? []) {
+      const d = Math.hypot(c.vehicle.position.x - cam.lookX, c.vehicle.position.z - cam.lookZ);
+      if (d <= cam.coverageRadius) {
+        this.creatureStunTimers.set(c.id, Math.max(this.creatureStunTimers.get(c.id) ?? 0, 4.5));
+        stunned += 1;
+      }
+    }
+    for (const s of this.sleeperNodes) {
+      if (Math.hypot(s.x - cam.lookX, s.z - cam.lookZ) <= cam.coverageRadius) {
+        s.stunnedTimer = Math.max(s.stunnedTimer, 6.0);
+      }
+    }
+    this.audio.playBreakerSwitch();
+    const msg =
+      stunned > 0
+        ? `CCTV ${cam.label}: Floodlight UV pulse stunned ${stunned} stalker(s) for 4.5s!`
+        : `CCTV ${cam.label}: Floodlight pulse fired across ${cam.sector}.`;
+    this.setBanner(msg);
+    this.emitHud();
+    return msg;
+  }
+
+  public toggleCctvMagLocks(camId: string): string {
+    const cam = CCTV_CAMERAS.find((c) => c.id === camId);
+    if (!cam) return 'Invalid camera feed.';
+    const rem = this.cctvMagLockCooldowns.get(camId) ?? 0;
+    if (rem > 0) return `Mag-Lock relay cooling (${Math.ceil(rem)}s).`;
+    this.cctvMagLockCooldowns.set(camId, 22);
+    let toggled = 0;
+    for (const door of this.doors) {
+      const d = Math.hypot(door.hingeWorldPos.x - cam.lookX, door.hingeWorldPos.z - cam.lookZ);
+      if (d <= cam.coverageRadius + 8) {
+        door.isOpen = false;
+        this.magLockBoostedDoors.add(door.id);
+        door.lampMat.color.setHex(0x38bdf8);
+        door.lampMat.emissive.setHex(0x0284c7);
+        toggled += 1;
+      }
+    }
+    this.audio.playGridRouteSwitch();
+    const msg = `CCTV ${cam.label}: Remote EM Mag-Locks slammed ${toggled} sector door(s) shut!`;
+    this.setBanner(msg);
+    this.emitHud();
+    return msg;
+  }
+
+  public dropCctvThermalPing(x: number, z: number, label = 'CCTV Thermal Contact'): TacticalPing | null {
+    const py = this.terrain3d.storage.getHeightAt(x, z);
+    const nowMs = Date.now();
+    const ping: TacticalPing = {
+      id: `cctv_ping_${nowMs}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'danger',
+      label,
+      senderName: 'CCTV Desk',
+      x: Math.round(x * 10) / 10,
+      y: Math.round(py * 10) / 10,
+      z: Math.round(z * 10) / 10,
+      createdAt: nowMs,
+      expiresAt: nowMs + PING_LIFETIME_SEC * 1000,
+    };
+    this.activePings = [...this.activePings.slice(-5), ping];
+    this.spawnPingVisual(ping);
+    this.audio.playTacticalPing('danger');
+    this.callbacks.onTacticalPing?.(ping);
+    this.setBanner(`CCTV Thermal Ping: ${label}`);
+    this.emitHud();
+    return ping;
   }
 
   public isNearCraftingWorkshop(): boolean {
@@ -1999,6 +3843,9 @@ export class ChernobylEngine {
     if (recipe.category === 'escape' && (this.craftedParts.includes(recipeId) || this.installedParts.includes(recipeId))) {
       return { ok: false, message: `${recipe.name} is already assembled.` };
     }
+    if (recipe.id === 'veles_detector' && this.detectorTier === 'veles') {
+      return { ok: false, message: 'Veles Handheld Scope is already equipped.' };
+    }
     const crafted = craftRecipe(recipe, this.inventory);
     if (!crafted.ok) {
       return { ok: false, message: `Missing components for ${recipe.name}.` };
@@ -2008,6 +3855,21 @@ export class ChernobylEngine {
       this.vitals = { ...this.vitals, firstAidKits: this.vitals.firstAidKits + 1 };
     } else if (recipe.id === 'antirad_med') {
       this.vitals = { ...this.vitals, antiRadMeds: this.vitals.antiRadMeds + 1 };
+    } else if (recipe.id === 'psy_block') {
+      this.psy = { ...this.psy, psyBlockPills: this.psy.psyBlockPills + 1 };
+    } else if (recipe.id === 'repair_kit') {
+      this.gearWear = { ...this.gearWear, repairKits: this.gearWear.repairKits + 1 };
+    } else if (recipe.id === 'veles_detector') {
+      this.detectorTier = 'veles';
+      this.detectorState = { ...this.detectorState, tier: 'veles' };
+    } else if (recipe.id === 'tactical_flare') {
+      this.tactical = { ...this.tactical, flares: this.tactical.flares + 1 };
+    } else if (recipe.id === 'acoustic_decoy') {
+      this.tactical = { ...this.tactical, decoys: this.tactical.decoys + 1 };
+    } else if (recipe.id === 'door_welder') {
+      this.tactical = { ...this.tactical, doorWelders: this.tactical.doorWelders + 1 };
+    } else if (recipe.id === 'charcoal_filter') {
+      this.gasMask = { ...this.gasMask, spareFilters: this.gasMask.spareFilters + 1 };
     } else if (recipe.category === 'tool') {
       const toolId = recipe.id as ToolId;
       this.tools = { ...this.tools, [toolId]: true };
@@ -2016,12 +3878,611 @@ export class ChernobylEngine {
     }
     this.audio.playCraft();
     this.setBanner(
-      recipe.category === 'tool'
-        ? `Crafted & equipped ${recipe.name} — unlocks ${TOOL_META[recipe.id as ToolId].opens}.`
-        : `Crafted ${recipe.name}.`,
+      recipe.id === 'veles_detector'
+        ? 'Crafted & upgraded to Veles 42m Phosphor Scope — press [H] to raise!'
+        : recipe.id === 'psy_block'
+          ? 'Crafted Psy-Block Pills — press [6] to clear hallucinations.'
+          : recipe.id === 'repair_kit'
+            ? 'Crafted Field Maintenance Kit — press [7] to restore all field gear.'
+            : recipe.id === 'charcoal_filter'
+              ? `Crafted ${recipe.name} — press [B] to swap GP-5 Gas Mask filter.`
+              : recipe.category === 'tool'
+                ? `Crafted & equipped ${recipe.name} — unlocks ${TOOL_META[recipe.id as ToolId].opens}.`
+                : recipe.category === 'tactical'
+                  ? `Crafted ${recipe.name} — ready on Tactical Hotbar [3/4/5].`
+                  : `Crafted ${recipe.name}.`,
     );
     this.emitHud();
     return { ok: true, message: `Crafted ${recipe.name}.` };
+  }
+
+  public toggleGasMask(): boolean {
+    if (this.phase !== 'playing') return false;
+    this.gasMask = { ...this.gasMask, equipped: !this.gasMask.equipped };
+    this.audio.playFlashlightClick();
+    this.setBanner(
+      this.gasMask.equipped
+        ? `GP-5 Gas Mask sealed (Filter ${Math.round(this.gasMask.filterPct)}% — -42% radiation drain).`
+        : 'GP-5 Gas Mask removed — full peripheral vision restored.',
+    );
+    this.emitHud();
+    return this.gasMask.equipped;
+  }
+
+  public swapGasMaskFilter(): boolean {
+    if (this.phase !== 'playing') return false;
+    const swapped = swapGasMaskFilter(this.gasMask);
+    this.gasMask = swapped.mask;
+    if (swapped.swapped) {
+      this.audio.playMedkit();
+      this.setBanner(`Fresh GP-5 Charcoal Filter sealed (${this.gasMask.spareFilters} spare left).`);
+    } else {
+      this.setBanner('No spare Charcoal Filters — craft more at the Sector 4 Workshop.');
+    }
+    this.emitHud();
+    return swapped.swapped;
+  }
+
+  public toggleCrouch(): boolean {
+    if (this.phase !== 'playing' || this.stealth.hidingLockerId) return false;
+    this.stealth = { ...this.stealth, crouched: !this.stealth.crouched };
+    this.setBanner(this.stealth.crouched ? 'Crouched — quieter footsteps & smaller silhouette [C]' : 'Standing stance [C]');
+    this.emitHud();
+    return this.stealth.crouched;
+  }
+
+  private triggerPaBroadcast(text: string, tone: 'escalation' | 'blowout' | 'clear') {
+    this.paBroadcast = {
+      text,
+      tone,
+      expiresAt: Date.now() + 9200,
+    };
+    this.audio.playPaBroadcast(text);
+  }
+
+  public crankDynamoFlashlight(): boolean {
+    if (this.phase !== 'playing' || this.activeMinigame) return false;
+    const res = crankDynamoFlashlight(this.flashlightBattery, this.dynamoCooldownSec);
+    if (!res.cranked) return false;
+    this.flashlightBattery = res.nextBattery;
+    this.dynamoCooldownSec = res.nextCooldown;
+    this.dynamoFlashBoost = 0.38;
+    if (!this.flashlightOn && this.flashlightBattery >= 15) {
+      this.flashlightOn = true;
+    }
+    this.recentImpulseNoise = Math.max(this.recentImpulseNoise, res.noiseSpike);
+    this.blackBox = { ...this.blackBox, dynamoCranks: this.blackBox.dynamoCranks + 1 };
+    this.audio.playDynamoCrank();
+    this.setBanner(`Dynamo Crank +22% (${Math.round(this.flashlightBattery)}%) — Loud mechanical clicks (78 dB)!`);
+    this.emitHud();
+    return true;
+  }
+
+  private createPingLabelSprite(callout: string, detail: string, hexColor: string): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = 'rgba(10, 14, 15, 0.88)';
+      ctx.fillRect(6, 8, 308, 68);
+      ctx.strokeStyle = hexColor;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(6, 8, 308, 68);
+      ctx.fillStyle = hexColor;
+      ctx.font = 'bold 24px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(callout.toUpperCase(), 160, 38);
+      ctx.fillStyle = '#eef2ee';
+      ctx.font = '18px monospace';
+      const trimmed = detail.length > 26 ? `${detail.slice(0, 25)}…` : detail;
+      ctx.fillText(trimmed, 160, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.8, 0.74, 1);
+    sprite.position.y = 3.25;
+    sprite.renderOrder = 15;
+    return sprite;
+  }
+
+  private spawnPingVisual(ping: TacticalPing) {
+    if (this.pingMeshes.has(ping.id)) return;
+    const calloutMeta = TACTICAL_PING_CALLOUTS[ping.kind] ?? TACTICAL_PING_CALLOUTS.regroup;
+    const colorHex = calloutMeta.colorInt;
+
+    const group = new THREE.Group();
+    const gy = this.terrain3d.storage.getHeightAt(ping.x, ping.z);
+    group.position.set(ping.x, gy, ping.z);
+
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.24, 10.5, 10, 1, true), beamMat);
+    beam.position.y = 5.25;
+    group.add(beam);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.65, 20), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.09;
+    group.add(ring);
+
+    const diamond = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.3, 0),
+      new THREE.MeshBasicMaterial({ color: colorHex }),
+    );
+    diamond.position.y = 2.35;
+    group.add(diamond);
+
+    const labelSprite = this.createPingLabelSprite(calloutMeta.shortLabel, ping.label, calloutMeta.hex);
+    group.add(labelSprite);
+
+    this.scene.add(group);
+    this.pingMeshes.set(ping.id, { group, ringMat, diamond, labelSprite });
+  }
+
+  public dropTacticalPing(
+    senderName = 'You',
+    forcedKind?: TacticalPing['kind'],
+  ): TacticalPing | null {
+    if (this.phase !== 'playing' || this.activeMinigame) return null;
+    const px = this.physics?.playerBody.position.x ?? 0;
+    const pz = this.physics?.playerBody.position.z ?? 26;
+    const dirX = -Math.sin(this.yaw);
+    const dirZ = -Math.cos(this.yaw);
+    const reach = Math.max(8, Math.min(24, 16 - this.pitch * 8));
+    const rawX = Math.max(-280, Math.min(280, px + dirX * reach));
+    const rawZ = Math.max(-280, Math.min(280, pz + dirZ * reach));
+
+    const candidates: Array<{ x: number; z: number; kind: TacticalPing['kind']; label: string }> = [];
+    this.breakerPositions.forEach((bp, i) => {
+      if (!this.breakers[i]) {
+        candidates.push({ x: bp.x, z: bp.z, kind: 'objective', label: `Breaker #${i + 1}` });
+      }
+    });
+    for (const hn of this.hazardNodes) {
+      if (hn.runtime.dischargedTimer <= 0) {
+        candidates.push({ x: hn.runtime.x, z: hn.runtime.z, kind: 'danger', label: hn.runtime.label });
+      }
+    }
+    for (const safe of this.vaultSafes) {
+      if (!safe.opened) {
+        candidates.push({ x: safe.group.position.x, z: safe.group.position.z, kind: 'breach', label: safe.label });
+      }
+    }
+    for (const box of this.chainedBoxes) {
+      if (!box.opened) {
+        candidates.push({ x: box.group.position.x, z: box.group.position.z, kind: 'breach', label: box.label });
+      }
+    }
+    for (const door of this.doors) {
+      candidates.push({
+        x: door.outsideApproachPos.x,
+        z: door.outsideApproachPos.z,
+        kind: 'breach',
+        label: `${door.buildingName} Doorway`,
+      });
+    }
+    for (const c of this.ai?.creatures ?? []) {
+      candidates.push({ x: c.vehicle.position.x, z: c.vehicle.position.z, kind: 'danger', label: c.name });
+    }
+
+    const filteredCandidates = forcedKind ? candidates.filter((c) => c.kind === forcedKind) : candidates;
+    const snapped = resolveContextualPing(rawX, rawZ, filteredCandidates, forcedKind ? 14 : 9.5);
+    const finalKind: TacticalPing['kind'] = forcedKind ?? snapped.kind;
+    const calloutMeta = TACTICAL_PING_CALLOUTS[finalKind];
+    const finalLabel = forcedKind && snapped.kind !== forcedKind ? 'Sector Rally Point' : snapped.label;
+    const finalX = snapped.kind === finalKind ? snapped.x : rawX;
+    const finalZ = snapped.kind === finalKind ? snapped.z : rawZ;
+
+    const py = this.terrain3d.storage.getHeightAt(finalX, finalZ);
+    const nowMs = Date.now();
+    const ping: TacticalPing = {
+      id: `ping_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: finalKind,
+      label: finalLabel,
+      senderName,
+      x: Math.round(finalX * 10) / 10,
+      y: Math.round(py * 10) / 10,
+      z: Math.round(finalZ * 10) / 10,
+      createdAt: nowMs,
+      expiresAt: nowMs + PING_LIFETIME_SEC * 1000,
+    };
+
+    this.activePings = [...this.activePings.slice(-5), ping];
+    this.spawnPingVisual(ping);
+    this.audio.playTacticalPing(ping.kind);
+    this.blackBox = { ...this.blackBox, pingsSent: this.blackBox.pingsSent + 1 };
+
+    // Immediate AI squadmate tactical response to player ping coordinates
+    if (this.ai && this.ai.bots.length > 0) {
+      const directive: BotDirective =
+        ping.kind === 'objective'
+          ? 'fix_power'
+          : ping.kind === 'danger'
+            ? 'evade_anomaly'
+            : ping.kind === 'regroup'
+              ? 'escort_player'
+              : 'escort_player';
+      this.ai.setSquadDirective(directive);
+      this.ai.setTacticalPingTarget({
+        x: ping.x,
+        z: ping.z,
+        kind: ping.kind,
+        label: ping.label,
+        expiresAt: ping.expiresAt,
+      });
+      const lead = this.ai.bots.find((b) => b.status === 'alive');
+      if (lead) {
+        const dist = Math.round(Math.hypot(lead.vehicle.position.x - px, lead.vehicle.position.z - pz));
+        const ackLine =
+          ping.kind === 'objective'
+            ? `Copy ${calloutMeta.callout} on ${ping.label} — moving to energize grid!`
+            : ping.kind === 'danger'
+              ? `Copy ${calloutMeta.callout}! Giving ${ping.label} wide clearance!`
+              : ping.kind === 'breach'
+                ? `Copy ${calloutMeta.callout} — stacking up to guard ${ping.label}!`
+                : `Copy ${calloutMeta.callout} — rallying to your ping!`;
+        this.callbacks.onBotChat(lead.name, ackLine, dist, lead.psych.emotionTier);
+      }
+    }
+
+    this.callbacks.onTacticalPing?.(ping);
+    this.setBanner(`3D Ping [${calloutMeta.shortLabel}]: ${ping.label}`);
+    this.emitHud();
+    return ping;
+  }
+
+  public receiveRemotePing(ping: TacticalPing) {
+    if (this.phase !== 'playing') return;
+    const nowMs = Date.now();
+    const normalized: TacticalPing = {
+      ...ping,
+      createdAt: nowMs,
+      expiresAt: nowMs + PING_LIFETIME_SEC * 1000,
+    };
+    this.activePings = [...this.activePings.filter((p) => p.id !== normalized.id).slice(-5), normalized];
+    this.spawnPingVisual(normalized);
+    this.audio.playTacticalPing(normalized.kind);
+    const calloutMeta = TACTICAL_PING_CALLOUTS[normalized.kind] ?? TACTICAL_PING_CALLOUTS.regroup;
+    this.setBanner(`${normalized.senderName} [${calloutMeta.shortLabel}]: ${normalized.label}`);
+    this.emitHud();
+  }
+
+  public throwSteelBolt(): boolean {
+    if (this.phase !== 'playing' || this.stealth.hidingLockerId || this.activeMinigame) return false;
+    if (this.boltCooldownSec > 0) return false;
+    this.boltCooldownSec = BOLT_COOLDOWN_SEC;
+
+    const px = this.physics.playerBody.position.x;
+    const pz = this.physics.playerBody.position.z;
+    const py = this.physics.playerBody.position.y + 0.95;
+
+    const dirX = -Math.sin(this.yaw) * Math.cos(this.pitch);
+    const dirY = Math.sin(this.pitch) + 0.24;
+    const dirZ = -Math.cos(this.yaw) * Math.cos(this.pitch);
+
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.14, 6),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.35 }),
+    );
+    mesh.position.set(px + dirX * 0.6, py, pz + dirZ * 0.6);
+    this.scene.add(mesh);
+
+    this.thrownBolts.push({
+      mesh,
+      pos: mesh.position.clone(),
+      vel: new THREE.Vector3(dirX * 15.5, dirY * 8.2, dirZ * 15.5),
+      life: 2.2,
+    });
+    this.audio.playFlashlightClick();
+    this.emitHud();
+    return true;
+  }
+
+  public completeMinigame(): boolean {
+    const mg = this.activeMinigame;
+    if (!mg) return false;
+    this.activeMinigame = null;
+
+    if (mg.kind === 'breaker') {
+      const idx = mg.breakerIndex;
+      if (!this.breakers[idx]) {
+        this.breakers[idx] = true;
+        this.syncBreakersVisual();
+        this.audio.playBreakerSwitch();
+        this.callbacks.onBreakerRepaired?.(idx);
+        const bp = this.breakerPositions[idx];
+        if (bp) {
+          this.blackBox = {
+            ...this.blackBox,
+            events: [
+              ...this.blackBox.events,
+              { t: Math.round(this.elapsedSec), x: Math.round(bp.x), z: Math.round(bp.z), kind: 'breaker', label: `Breaker #${idx + 1}` },
+            ],
+          };
+        }
+        const count = this.breakers.filter(Boolean).length;
+        this.setBanner(
+          count === 3
+            ? 'All Sector 4 power breakers online! Extraction grid & indoor lighting energized.'
+            : `Power Breaker #${idx + 1} synchronized (${count}/3 online) — indoor sector lights online.`,
+        );
+        this.handleBreakerEscalation(count);
+      }
+      this.emitHud();
+      return true;
+    }
+
+    if (mg.kind === 'safe') {
+      const safe = this.vaultSafes.find((s) => s.id === mg.safeId);
+      if (safe && !safe.opened) {
+        safe.opened = true;
+        safe.lootInteriorGroup.visible = false;
+        safe.indicatorMat.color.setHex(0x46c97d);
+        safe.indicatorMat.emissive.setHex(0x2ea660);
+        safe.indicatorMat.emissiveIntensity = 2.0;
+        const gained: string[] = [];
+        for (const c of safe.contents) {
+          this.inventory[c.res] = (this.inventory[c.res] ?? 0) + c.qty;
+          gained.push(`+${c.qty} ${RESOURCE_META[c.res].short}`);
+        }
+        if (safe.bonusMed === 'first_aid') {
+          this.vitals = { ...this.vitals, firstAidKits: this.vitals.firstAidKits + 1 };
+          gained.push('+1 First-Aid');
+        } else if (safe.bonusMed === 'antirad') {
+          this.vitals = { ...this.vitals, antiRadMeds: this.vitals.antiRadMeds + 1 };
+          gained.push('+1 Anti-Rad');
+        }
+        this.gasMask = { ...this.gasMask, spareFilters: this.gasMask.spareFilters + 1 };
+        gained.push('+1 GP-5 Filter');
+        this.gearWear = applyToolBreachWear(
+          this.gearWear,
+          this.unlockedUpgrades.includes('gear_reinforced_seals'),
+          20,
+        );
+        this.audio.playSafeBreach();
+        this.setBanner(`Cracked ${safe.label}: ${gained.join(', ')}`);
+      }
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public cancelMinigame() {
+    if (!this.activeMinigame) return;
+    this.activeMinigame = null;
+    this.setBanner('Stepped away from terminal.');
+    this.emitHud();
+  }
+
+  public throwFlare(): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.tactical.flares <= 0) {
+      this.setBanner('No Lure Flares left — craft more at the Sector 4 Workshop.');
+      this.emitHud();
+      return false;
+    }
+    this.tactical = { ...this.tactical, flares: this.tactical.flares - 1 };
+    const px = this.physics.playerBody.position.x;
+    const pz = this.physics.playerBody.position.z;
+    const tx = px - Math.sin(this.yaw) * 4.2;
+    const tz = pz - Math.cos(this.yaw) * 4.2;
+    const ty = this.terrain3d.storage.getHeightAt(tx, tz);
+
+    const group = new THREE.Group();
+    group.position.set(tx, ty + 0.08, tz);
+    const stick = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 0.34, 8),
+      new THREE.MeshStandardMaterial({ color: 0xff5533, emissive: 0xff3b1f, emissiveIntensity: 3.2 }),
+    );
+    stick.rotation.z = Math.PI / 2;
+    group.add(stick);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a2b,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.62, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    group.add(ring);
+
+    const light = new THREE.PointLight(0xff5226, 11, 20, 1.5);
+    light.position.y = 0.45;
+    group.add(light);
+
+    this.adaptiveAi = recordPlayerHabit(this.adaptiveAi, 'flare_throw');
+    const adaptMods = computeAdaptiveModifiers(this.adaptiveAi);
+    const flareDur = Math.round(FLARE_DURATION_SEC * adaptMods.flareDurationMult);
+    this.scene.add(group);
+    this.activeLures.push({
+      id: `flare_${Date.now()}`,
+      kind: 'flare',
+      x: tx,
+      z: tz,
+      radius: FLARE_LURE_RADIUS,
+      timeLeft: flareDur,
+      group,
+      light,
+      ringMat,
+      chirpAcc: 0,
+    });
+    this.audio.playRadioChirp();
+    this.setBanner(
+      adaptMods.flankOnFlare
+        ? `Magnesium Flare deployed (${flareDur}s — Stalker adapting to flares!)`
+        : `Magnesium Flare deployed (${flareDur}s) — luring anomalies within ${FLARE_LURE_RADIUS}m!`,
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public deployAcousticDecoy(): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.tactical.decoys <= 0) {
+      this.setBanner('No Acoustic Decoys left — craft more at the Sector 4 Workshop.');
+      this.emitHud();
+      return false;
+    }
+    this.tactical = { ...this.tactical, decoys: this.tactical.decoys - 1 };
+    const px = this.physics.playerBody.position.x;
+    const pz = this.physics.playerBody.position.z;
+    const tx = px - Math.sin(this.yaw) * 2.4;
+    const tz = pz - Math.cos(this.yaw) * 2.4;
+    const ty = this.terrain3d.storage.getHeightAt(tx, tz);
+
+    const group = new THREE.Group();
+    group.position.set(tx, ty + 0.16, tz);
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.32, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x10b981, emissiveIntensity: 1.4 }),
+    );
+    group.add(body);
+    const ant = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6),
+      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x34d399, emissiveIntensity: 2.0 }),
+    );
+    ant.position.y = 0.36;
+    group.add(ant);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.65, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = -0.1;
+    group.add(ring);
+
+    const light = new THREE.PointLight(0x34d399, 6, 12, 1.8);
+    light.position.y = 0.5;
+    group.add(light);
+
+    this.scene.add(group);
+    this.activeLures.push({
+      id: `decoy_${Date.now()}`,
+      kind: 'decoy',
+      x: tx,
+      z: tz,
+      radius: DECOY_LURE_RADIUS,
+      timeLeft: DECOY_DURATION_SEC,
+      group,
+      light,
+      ringMat,
+      chirpAcc: 0,
+    });
+    this.audio.playRadioChirp();
+    this.setBanner(`Acoustic Decoy broadcasting (${DECOY_DURATION_SEC}s) — drawing anomalies within ${DECOY_LURE_RADIUS}m!`);
+    this.emitHud();
+    return true;
+  }
+
+  public weldNearbyDoor(): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.tactical.doorWelders <= 0) {
+      this.setBanner('No Door Welders left — craft Arc Door Welders at the Workshop.');
+      this.emitHud();
+      return false;
+    }
+    const px = this.physics.playerBody.position.x;
+    const pz = this.physics.playerBody.position.z;
+    let bestDoor: InteractiveDoorObject | null = null;
+    let bestDist = 4.6;
+    for (const door of this.doors) {
+      if (door.isOpen) continue;
+      const d = Math.hypot(door.hingeWorldPos.x - px, door.hingeWorldPos.z - pz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestDoor = door;
+      }
+    }
+    if (!bestDoor) {
+      this.setBanner('Close a steel door and stand next to it to weld it shut.');
+      this.emitHud();
+      return false;
+    }
+
+    const existing = this.doorWelds.get(bestDoor.id);
+    if (existing && existing.strength >= DOOR_WELD_STRENGTH) {
+      this.setBanner(`${bestDoor.buildingName} Steel Door is already fully welded (${DOOR_WELD_STRENGTH} hits).`);
+      this.emitHud();
+      return false;
+    }
+
+    this.tactical = { ...this.tactical, doorWelders: this.tactical.doorWelders - 1 };
+    if (existing) {
+      existing.weldGroup.parent?.remove(existing.weldGroup);
+    }
+
+    const weldGroup = new THREE.Group();
+    const barMats: THREE.MeshStandardMaterial[] = [];
+    const barGeo = new THREE.BoxGeometry(bestDoor.leafWidth * 0.85, 0.08, bestDoor.leafThickness + 0.09);
+    for (let i = 0; i < DOOR_WELD_STRENGTH; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xff922b,
+        emissive: 0xff6b00,
+        emissiveIntensity: 2.2,
+        roughness: 0.4,
+        metalness: 0.7,
+      });
+      barMats.push(mat);
+      const bar = new THREE.Mesh(barGeo, mat);
+      bar.position.set(bestDoor.leafCenterOffsetX, 0.45 + i * 0.48, 0);
+      weldGroup.add(bar);
+    }
+    bestDoor.pivot.add(weldGroup);
+    this.doorWelds.set(bestDoor.id, { strength: DOOR_WELD_STRENGTH, weldGroup, barMats });
+    this.adaptiveAi = recordPlayerHabit(this.adaptiveAi, 'door_weld');
+    bestDoor.lampMat.color.setHex(0xff922b);
+    bestDoor.lampMat.emissive.setHex(0xff6b00);
+    this.audio.playSafeBreach();
+    this.setBanner(`Welded ${bestDoor.buildingName} Steel Door shut (${DOOR_WELD_STRENGTH} heavy slams required to breach)!`);
+    this.emitHud();
+    return true;
+  }
+
+  private clearDoorWeld(doorId: string) {
+    const weld = this.doorWelds.get(doorId);
+    if (weld) {
+      weld.weldGroup.parent?.remove(weld.weldGroup);
+      this.doorWelds.delete(doorId);
+    }
+  }
+
+  private handleBreakerEscalation(count: number) {
+    if (count >= 1 && !this.triggeredPackAwake) {
+      this.triggeredPackAwake = true;
+      this.audio.playCreatureScreech();
+      this.triggerPaBroadcast(PA_BROADCAST_LINES.phase_1, 'escalation');
+      this.callbacks.onSystemChat?.('PHASE I: Breaker #1 energized — the Sector 4 anomaly pack is now awake and hunting faster!');
+    }
+    if (count >= 2 && !this.triggeredSurge) {
+      this.triggeredSurge = true;
+      this.surgeTimeLeft = BLACKOUT_SURGE_DURATION_SEC;
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.5);
+      this.audio.playCreatureScreech();
+      this.triggerPaBroadcast(PA_BROADCAST_LINES.phase_2, 'escalation');
+      this.setBanner(`PHASE II: BLACKOUT SURGE (${BLACKOUT_SURGE_DURATION_SEC}s) — Floodlights overloading! Anomalies sprinting!`);
+      this.callbacks.onSystemChat?.('PHASE II: BLACKOUT SURGE! Take cover or throw a Flare until the grid stabilizes!');
+    }
   }
 
   public handlePlayerChatCommand(text: string) {
@@ -2203,7 +4664,113 @@ export class ChernobylEngine {
   }
 
   public performInteract() {
-    if (this.phase !== 'playing' || !this.interactTargetId) return;
+    if (this.phase !== 'playing') return;
+
+    if (this.stealth.hidingLockerId) {
+      const locker = HIDING_LOCKERS.find((l) => l.id === this.stealth.hidingLockerId);
+      this.stealth = {
+        ...this.stealth,
+        hidingLockerId: null,
+        holdingBreath: false,
+      };
+      if (locker) {
+        const gy = this.terrain3d.storage.getHeightAt(locker.exitX, locker.exitZ);
+        this.physics.teleportPlayer(locker.exitX, gy + 0.56, locker.exitZ);
+      }
+      this.audio.playDoorToggle(true);
+      this.setBanner('Stepped out of Hiding Locker.');
+      this.emitHud();
+      return;
+    }
+
+    if (!this.interactTargetId) return;
+
+    if (this.interactTargetId.startsWith('locker_')) {
+      const locker = HIDING_LOCKERS.find((l) => l.id === this.interactTargetId);
+      if (locker) {
+        const stash = this.lockerStashes.find((s) => s.lockerId === locker.id && !s.looted);
+        if (stash) {
+          stash.looted = true;
+          const res = pickupLockerStash(this.arsenal, stash);
+          this.arsenal = res.nextArsenal;
+          const ln = this.lockerNodes.find((n) => n.spec.id === locker.id);
+          if (ln) {
+            ln.doorOpenTimer = 2.4;
+            if (ln.gunProp) ln.gunProp.visible = false;
+            ln.badgeMat.color.setHex(0x34d399);
+            ln.badgeMat.emissive.setHex(0x10b981);
+            ln.badgeMat.emissiveIntensity = 1.4;
+          }
+          this.audio.playDoorToggle(true);
+          this.audio.playPickup();
+          const spec = FIREARM_SPECS[stash.weaponId];
+          this.setBanner(
+            res.pickedUpNewGun
+              ? `LOCKER ARMORY: Found ${spec.name} (${stash.magAmmo}/${stash.reserveAmmo} ${spec.caliber}) — Left-Click or [Space] to shoot mutants!`
+              : `LOCKER AMMO: Collected +${res.totalRoundsAdded} ${spec.caliber} rounds for ${spec.name}!`,
+          );
+          this.emitHud();
+          return;
+        }
+
+        this.stealth = {
+          ...this.stealth,
+          hidingLockerId: locker.id,
+          crouched: false,
+          holdingBreath: false,
+        };
+        this.flashlightOn = false;
+        this.yaw = locker.facingYaw;
+        this.pitch = 0;
+        this.audio.playDoorToggle(false);
+        this.adaptiveAi = recordPlayerHabit(this.adaptiveAi, 'locker_hide');
+        this.blackBox = {
+          ...this.blackBox,
+          lockerHides: this.blackBox.lockerHides + 1,
+          events: [
+            ...this.blackBox.events,
+            { t: Math.round(this.elapsedSec), x: Math.round(locker.x), z: Math.round(locker.z), kind: 'locker', label: locker.buildingName },
+          ],
+        };
+        this.setBanner(
+          this.adaptiveAi.lockerSuspicion >= 45
+            ? `Hidden inside ${locker.buildingName} Locker — WARNING: Stalker is sweeping lockers!`
+            : `Hidden inside ${locker.buildingName} Locker — Hold [Shift] to hold breath, [E] to exit.`,
+        );
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.interactTargetId === 'security_desk') {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      this.heldKeys.clear();
+      this.audio.playRadioChirp();
+      this.callbacks.onToggleCctv?.();
+      return;
+    }
+
+    if (this.interactTargetId.startsWith('contraband_')) {
+      const coreId = this.interactTargetId.replace('contraband_', '');
+      const node = this.contrabandNodes.find((c) => c.id === coreId);
+      if (node && !node.taken) {
+        node.taken = true;
+        node.group.visible = false;
+        this.contrabandCount += 1;
+        this.audio.playPickup();
+        this.audio.playCraft();
+        this.setBanner(
+          `CONTRABAND RECOVERED: ${node.label} (+120 CR on Extraction · +6kg Carry Weight)!`,
+        );
+        this.callbacks.onSystemChat?.(
+          `Secured Contraband Core [${node.label}] (${this.contrabandCount}/${CONTRABAND_CORE_SPECS.length}). Heavy load increases stamina drain.`,
+        );
+        this.emitHud();
+      }
+      return;
+    }
 
     if (this.interactTargetId.startsWith('revive_bot_')) {
       const botId = this.interactTargetId.replace('revive_bot_', '');
@@ -2232,16 +4799,14 @@ export class ChernobylEngine {
     if (this.interactTargetId.startsWith('breaker_')) {
       const idx = Number(this.interactTargetId.split('_')[1]) as 0 | 1 | 2;
       if (!this.breakers[idx]) {
-        this.breakers[idx] = true;
-        this.syncBreakersVisual();
-        this.audio.playBreakerSwitch();
-        this.callbacks.onBreakerRepaired?.(idx);
-        const count = this.breakers.filter(Boolean).length;
-        this.setBanner(
-          count === 3
-            ? 'All Sector 4 power breakers online! Extraction grid energized.'
-            : `Power Breaker #${idx + 1} restored (${count}/3 online).`,
-        );
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+        this.heldKeys.clear();
+        const seed = Math.floor(this.elapsedSec * 100) + idx * 37 + 11;
+        this.activeMinigame = createBreakerMinigame(idx, this.operatorClass, seed);
+        this.audio.playRadioChirp();
+        this.setBanner(`Power Breaker #${idx + 1}: Match the Voltage Relay sequence (World remains LIVE!).`);
         this.emitHud();
       }
       return;
@@ -2250,11 +4815,87 @@ export class ChernobylEngine {
     if (this.interactTargetId.startsWith('door_')) {
       const door = this.doors.find((d) => d.id === this.interactTargetId);
       if (door) {
+        if (!door.isOpen && this.doorWelds.has(door.id)) {
+          this.clearDoorWeld(door.id);
+        }
         door.isOpen = !door.isOpen;
         door.lampMat.color.setHex(door.isOpen ? 0x46c97d : 0xe6a12e);
         door.lampMat.emissive.setHex(door.isOpen ? 0x2ea660 : 0xc97b14);
         this.audio.playDoorToggle(door.isOpen);
         this.setBanner(door.isOpen ? `Opened ${door.buildingName} Steel Door` : `Closed ${door.buildingName} Steel Door`);
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.interactTargetId.startsWith('lore_')) {
+      const node = this.loreNodes.find((l) => l.id === this.interactTargetId);
+      if (node && !node.taken) {
+        node.taken = true;
+        node.group.visible = false;
+        this.loreFoundInRun += 1;
+        this.audio.playRadioChirp();
+        this.audio.playPickup();
+        const entry = getLoreEntryById(node.id);
+        this.setBanner(`Recovered ${node.code}: "${node.title}" (Added to Lore Archive)`);
+        if (entry) {
+          this.callbacks.onSystemChat?.(`${entry.code} (${entry.author}): "${entry.transcript}"`);
+        }
+        this.callbacks.onLoreCollected?.(node.id);
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.interactTargetId.startsWith('artifact_')) {
+      const artId = this.interactTargetId.replace('artifact_', '') as ZoneArtifactId;
+      const node = this.artifactNodes.find((a) => a.id === artId);
+      if (node && !node.taken) {
+        node.taken = true;
+        node.group.visible = false;
+        const spec = ZONE_ARTIFACTS[artId];
+        if (!this.ownedArtifacts.includes(artId)) {
+          this.ownedArtifacts = [...this.ownedArtifacts, artId];
+        }
+        let equipNote = 'Belt full (2/2) — click in HUD to swap.';
+        if (this.equippedArtifacts.length < 2 && !this.equippedArtifacts.includes(artId)) {
+          this.equippedArtifacts = [...this.equippedArtifacts, artId];
+          equipNote = 'Auto-equipped to belt!';
+        }
+        this.audio.playArtifactPickup();
+        this.setBanner(`ARTIFACT RECOVERED: ${spec.name} (${spec.perkText} · ${spec.drawbackText}) — ${equipNote}`);
+        this.callbacks.onSystemChat?.(`Recovered Zone Artifact [${spec.name}]: ${spec.perkText} (${spec.drawbackText}).`);
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.interactTargetId === 'mi8_supply_drop') {
+      if (this.supplyDropNode && this.supplyDropNode.landed && !this.supplyDropNode.looted) {
+        this.supplyDropNode.looted = true;
+        this.supplyDropNode.smokeColumn.visible = false;
+        this.supplyDropNode.crateGroup.scale.set(0.92, 0.72, 0.92);
+        this.radio = { ...this.radio, supplyDropLooted: true };
+        this.vitals = {
+          ...this.vitals,
+          firstAidKits: this.vitals.firstAidKits + 2,
+          antiRadMeds: this.vitals.antiRadMeds + 2,
+        };
+        this.gasMask = {
+          ...this.gasMask,
+          spareFilters: this.gasMask.spareFilters + 2,
+        };
+        this.tactical = {
+          ...this.tactical,
+          doorWelders: this.tactical.doorWelders + 2,
+          flares: this.tactical.flares + 1,
+        };
+        this.inventory.steel_plate = (this.inventory.steel_plate ?? 0) + 2;
+        this.audio.playPickup();
+        this.audio.playCraft();
+        const msg = 'MI-8 SUPPLY CRATE LOOTED: +2 First-Aid, +2 Anti-Rad, +2 GP-5 Filters, +2 Door Welders, +1 Flare, +2 Steel!';
+        this.setBanner(msg);
+        this.callbacks.onSystemChat?.(msg);
         this.emitHud();
       }
       return;
@@ -2312,6 +4953,11 @@ export class ChernobylEngine {
           this.vitals = { ...this.vitals, antiRadMeds: this.vitals.antiRadMeds + 1 };
           gained.push('+1 Anti-Rad');
         }
+        this.gearWear = applyToolBreachWear(
+          this.gearWear,
+          this.unlockedUpgrades.includes('gear_reinforced_seals'),
+          14,
+        );
         this.audio.playBoltCut();
         this.setBanner(`Snapped lock on ${box.label}: ${gained.join(', ')}`);
         this.emitHud();
@@ -2329,25 +4975,14 @@ export class ChernobylEngine {
           this.emitHud();
           return;
         }
-        safe.opened = true;
-        safe.lootInteriorGroup.visible = false;
-        safe.indicatorMat.color.setHex(0x46c97d);
-        safe.indicatorMat.emissive.setHex(0x2ea660);
-        safe.indicatorMat.emissiveIntensity = 2.0;
-        const gained: string[] = [];
-        for (const c of safe.contents) {
-          this.inventory[c.res] = (this.inventory[c.res] ?? 0) + c.qty;
-          gained.push(`+${c.qty} ${RESOURCE_META[c.res].short}`);
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
         }
-        if (safe.bonusMed === 'first_aid') {
-          this.vitals = { ...this.vitals, firstAidKits: this.vitals.firstAidKits + 1 };
-          gained.push('+1 First-Aid');
-        } else if (safe.bonusMed === 'antirad') {
-          this.vitals = { ...this.vitals, antiRadMeds: this.vitals.antiRadMeds + 1 };
-          gained.push('+1 Anti-Rad');
-        }
-        this.audio.playSafeBreach();
-        this.setBanner(`Breached ${safe.label}: ${gained.join(', ')}`);
+        this.heldKeys.clear();
+        const seed = Math.floor(this.elapsedSec * 73) + safe.id.length * 19;
+        this.activeMinigame = createSafeMinigame(safe.id, safe.label, seed);
+        this.audio.playRadioChirp();
+        this.setBanner(`Cracking ${safe.label} — align the 3 vault tumblers (World remains LIVE!).`);
         this.emitHud();
       }
       return;
@@ -2423,8 +5058,39 @@ export class ChernobylEngine {
 
       const check = checkEscapeReady(this.escapeMode, this.breakers, this.installedParts);
       if (check.ready) {
-        this.setBanner(`Extraction initiated via ${ESCAPE_MODE_INFO[this.escapeMode].vehicleName}!`);
-        this.startEndingCutscene(resolveVictoryEndingKind(this.escapeMode));
+        if (this.holdout?.active) {
+          this.setBanner(
+            `Extraction Holdout in progress (${Math.ceil(this.holdout.remainingSec)}s) — defend the perimeter!`,
+          );
+          this.emitHud();
+        } else {
+          const diffCfg = DIFFICULTY_CONFIGS[this.runConfig.difficulty] ?? DIFFICULTY_CONFIGS.standard;
+          const gridFx = computeGridPowerEffects(this.gridPowerMode, this.breakers.filter(Boolean).length);
+          const holdSec = Math.max(12, Math.round(diffCfg.holdoutDurationSec * gridFx.holdoutDurationMult));
+          const holdLabel =
+            this.escapeMode === 'helicopter'
+              ? 'Mi-8 Turbine Spin-Up'
+              : this.escapeMode === 'railway'
+                ? 'Thermite Blast Door Burn'
+                : 'KAMAZ Shielded Engine Warm-Up';
+          this.holdout = {
+            active: true,
+            remainingSec: holdSec,
+            totalSec: holdSec,
+            label: holdLabel,
+          };
+          this.audio.playBreakerSwitch();
+          this.audio.playCreatureScreech();
+          this.triggerPaBroadcast(PA_BROADCAST_LINES.phase_3, 'escalation');
+          this.cameraTrauma = Math.max(this.cameraTrauma, 0.45);
+          this.setBanner(
+            `PHASE III: ${holdLabel} (${holdSec}s${gridFx.holdoutDurationMult < 1 ? ' OVERCHARGED' : ''}) — Anomalies converging! Survive until launch!`,
+          );
+          this.callbacks.onSystemChat?.(
+            `EXTRACTION HOLDOUT STARTED (${holdSec}s): Anomalies are converging on ${ESCAPE_MODE_INFO[this.escapeMode].zoneName}! Use Flares/Decoys or hold cover!`,
+          );
+          this.emitHud();
+        }
       } else if (toInstall.length === 0) {
         const missingPower = check.powerCount < 3 ? `Restore power (${check.powerCount}/3). ` : '';
         const missingParts =
@@ -2447,12 +5113,27 @@ export class ChernobylEngine {
       bv.lampMat.emissive.setHex(on ? 0x26ba66 : 0xcc2211);
       bv.lampMat.emissiveIntensity = on ? 2.6 : 1.6;
     });
+    this.breakerBeaconMeshes.forEach((beam, i) => {
+      beam.visible = !this.breakers[i];
+    });
     const powered = this.breakers.filter(Boolean).length;
+    const gridFx = computeGridPowerEffects(this.gridPowerMode, powered);
     this.floodlights.forEach((fl, i) => {
       const active = i === 0 || powered >= i;
-      fl.bulbMat.emissiveIntensity = active ? 2.4 : 0.25;
-      if (fl.light) fl.light.intensity = active ? 16 : 2.5;
+      fl.bulbMat.emissiveIntensity = active ? 2.4 * gridFx.floodlightBoost : 0.25;
+      if (fl.light) fl.light.intensity = active ? 16 * gridFx.floodlightBoost : 2.5;
     });
+    for (const fx of this.indoorFixtures) {
+      const lit = this.breakers[fx.breakerIndex];
+      if (lit && fx.ignitedAtSec === null) {
+        fx.ignitedAtSec = this.elapsedSec;
+      } else if (!lit) {
+        fx.ignitedAtSec = null;
+      }
+      const flicker = lit ? computeFluorescentBallastFlicker(this.elapsedSec, fx.ignitedAtSec, fx.phase) : 0;
+      fx.bulbMat.emissiveIntensity = lit ? 2.25 * flicker : 0.05;
+      if (fx.light) fx.light.intensity = lit ? fx.baseIntensity * flicker : 0;
+    }
   }
 
   private syncEscapePartsVisual() {
@@ -2585,18 +5266,316 @@ export class ChernobylEngine {
     this.isPointerLocked = document.pointerLockElement === this.renderer.domElement;
   };
 
+  public positionAtLockerForTest(lockerId = 'locker_workshop') {
+    const locker = HIDING_LOCKERS.find((l) => l.id === lockerId) ?? HIDING_LOCKERS[0];
+    if (!locker) return;
+    const gy = this.terrain3d.storage.getHeightAt(locker.exitX, locker.exitZ);
+    this.physics.teleportPlayer(locker.exitX, gy + 0.56, locker.exitZ);
+    this.yaw = Math.atan2(-(locker.x - locker.exitX), -(locker.z - locker.exitZ));
+    this.pitch = -0.05;
+    this.emitHud();
+  }
+
+  public selectFirearm(weaponId: import('../types').FirearmId | null) {
+    if (this.phase !== 'playing') return;
+    this.arsenal = equipFirearm(this.arsenal, weaponId);
+    if (weaponId) {
+      this.audio.playRadioChirp();
+      this.setBanner(`Equipped ${FIREARM_SPECS[weaponId].name} (${FIREARM_SPECS[weaponId].caliber}).`);
+    }
+    this.emitHud();
+  }
+
+  public cycleFirearm(delta = 1) {
+    if (this.phase !== 'playing') return;
+    const prev = this.arsenal.equippedId;
+    this.arsenal = cycleEquippedFirearm(this.arsenal, delta);
+    if (this.arsenal.equippedId && this.arsenal.equippedId !== prev) {
+      this.audio.playRadioChirp();
+      this.setBanner(`Switched weapon: ${FIREARM_SPECS[this.arsenal.equippedId].name}`);
+      this.emitHud();
+    }
+  }
+
+  public reloadEquippedWeapon(): boolean {
+    if (this.phase !== 'playing') return false;
+    const res = startReload(this.arsenal);
+    if (!res.started) return false;
+    this.arsenal = res.nextArsenal;
+    this.audio.playGunReload();
+    const spec = this.arsenal.equippedId ? FIREARM_SPECS[this.arsenal.equippedId] : null;
+    if (spec) {
+      this.setBanner(`Reloading ${spec.name}...`);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  public fireEquippedWeapon(): boolean {
+    if (this.phase !== 'playing' || this.activeMinigame || this.stealth.hidingLockerId) return false;
+    if (this.vitals.status === 'injured') {
+      this.setBanner('Too injured to fire — heal with [1] or wait for squad revive!');
+      return false;
+    }
+    const check = canFireEquipped(this.arsenal);
+    if (!check.ok) {
+      if (check.reason === 'empty') {
+        this.audio.playDryFire();
+        const rel = startReload(this.arsenal);
+        if (rel.started) {
+          this.arsenal = rel.nextArsenal;
+          this.audio.playGunReload();
+          this.setBanner('Magazine empty — reloading automatically...');
+        } else {
+          this.setBanner('CLICK! Out of ammunition — search Steel Lockers for more!');
+        }
+        this.emitHud();
+      }
+      return false;
+    }
+
+    const shot = consumeShotAmmo(this.arsenal);
+    if (!shot.spec) return false;
+    this.arsenal = shot.nextArsenal;
+    const spec = shot.spec;
+
+    // Recoil, muzzle flash, audio, and loud survival-horror acoustic spike
+    this.weaponRecoil = Math.min(1.4, this.weaponRecoil + 0.95);
+    this.muzzleFlashTimer = 0.065;
+    this.pitch = Math.min(1.1, this.pitch + spec.recoilPitch);
+    this.recentImpulseNoise = Math.max(this.recentImpulseNoise, spec.noiseDb);
+    this.audio.playGunshot(spec.id);
+
+    // Compute camera ray origin & forward vector
+    const origin = new THREE.Vector3();
+    this.camera.getWorldPosition(origin);
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+
+    // Determine muzzle world origin for visual tracer
+    const muzzleWorld = origin.clone().addScaledVector(dir, 0.7);
+    if (this.weaponRig && this.cameraMode === 'first_person') {
+      this.weaponRig.muzzleAnchor.getWorldPosition(muzzleWorld);
+    }
+
+    // Reuse prebuilt solid building + closed-door vision occluders so bullets never pierce concrete walls
+    const wallOccluders = this.visionOccludersScratch;
+
+    // Check ray against all living mutants (generous torso + head hit cylinder for crisp FPS feel)
+    type SleeperNodeRef = ChernobylEngine['sleeperNodes'][number];
+    let bestHit:
+      | { kind: 'mutant'; creature: CreatureAgent; dist: number; point: THREE.Vector3; isCrit: boolean }
+      | { kind: 'sleeper'; sleeper: SleeperNodeRef; dist: number; point: THREE.Vector3 }
+      | { kind: 'phantom'; dist: number; point: THREE.Vector3 }
+      | null = null;
+
+    for (const c of this.ai.creatures) {
+      if (c.dead) continue;
+      const gy = this.terrain3d.storage.getHeightAt(c.vehicle.position.x, c.vehicle.position.z);
+      const height = c.archetype === 'flayed_goliath' ? 2.5 : c.archetype === 'crawler' ? 1.25 : 2.05;
+      const radius = c.archetype === 'flayed_goliath' ? 1.15 : 0.85;
+      const center = new THREE.Vector3(c.vehicle.position.x, gy + height * 0.55, c.vehicle.position.z);
+      const toCenter = center.clone().sub(origin);
+      const proj = toCenter.dot(dir);
+      if (proj < 0.4 || proj > spec.rangeMeters) continue;
+
+      const closestPt = origin.clone().addScaledVector(dir, proj);
+      const dx = closestPt.x - c.vehicle.position.x;
+      const dz = closestPt.z - c.vehicle.position.z;
+      const horizDist = Math.hypot(dx, dz);
+      const vertOk = closestPt.y >= gy - 0.15 && closestPt.y <= gy + height + 0.35;
+      if (horizDist <= radius && vertOk) {
+        if (wallOccluders.length > 0 && !hasCreatureLineOfSight(origin.x, origin.z, c.vehicle.position.x, c.vehicle.position.z, wallOccluders)) {
+          continue;
+        }
+        if (!bestHit || proj < bestHit.dist) {
+          const isCrit = closestPt.y >= gy + height * 0.72;
+          bestHit = { kind: 'mutant', creature: c, dist: proj, point: closestPt, isCrit };
+        }
+      }
+    }
+
+    // Also allow shooting Dormant/Awake Sleeper Nests!
+    for (const s of this.sleeperNodes) {
+      const shp = this.sleeperHp.get(s.id) ?? 0;
+      if (shp <= 0 || !s.group.visible) continue;
+      const gy = this.terrain3d.storage.getHeightAt(s.x, s.z);
+      const center = new THREE.Vector3(s.x, gy + 0.85, s.z);
+      const toCenter = center.clone().sub(origin);
+      const proj = toCenter.dot(dir);
+      if (proj < 0.4 || proj > spec.rangeMeters) continue;
+      const closestPt = origin.clone().addScaledVector(dir, proj);
+      if (closestPt.distanceTo(center) <= 1.05 && (!bestHit || proj < bestHit.dist)) {
+        bestHit = { kind: 'sleeper', sleeper: s, dist: proj, point: closestPt };
+      }
+    }
+
+    // Also allow shooting Psy-Emission Phantom Stalker to banish it!
+    if (this.phantomNode?.active) {
+      const gy = this.terrain3d.storage.getHeightAt(this.phantomNode.x, this.phantomNode.z);
+      const center = new THREE.Vector3(this.phantomNode.x, gy + 1.15, this.phantomNode.z);
+      const proj = center.clone().sub(origin).dot(dir);
+      if (proj >= 0.4 && proj <= spec.rangeMeters) {
+        const closestPt = origin.clone().addScaledVector(dir, proj);
+        if (closestPt.distanceTo(center) <= 0.95 && (!bestHit || proj < bestHit.dist)) {
+          bestHit = { kind: 'phantom', dist: proj, point: closestPt };
+        }
+      }
+    }
+
+    // Spawn bright golden ballistic tracer
+    const endPoint = bestHit ? bestHit.point.clone() : origin.clone().addScaledVector(dir, Math.min(spec.rangeMeters, 38));
+    const tracerGeo = new THREE.BufferGeometry().setFromPoints([muzzleWorld, endPoint]);
+    const tracerMat = new THREE.LineBasicMaterial({
+      color: bestHit ? 0xff9b42 : 0xffe49e,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const tracerLine = new THREE.Line(tracerGeo, tracerMat);
+    this.scene.add(tracerLine);
+    this.tracers.push({ line: tracerLine, mat: tracerMat, life: 0.09, maxLife: 0.09 });
+
+    // Alert nearby surviving mutants to the gunshot noise
+    for (const other of this.ai.creatures) {
+      if (other.dead) continue;
+      const od = Math.hypot(other.vehicle.position.x - origin.x, other.vehicle.position.z - origin.z);
+      if (od < 52 && other.state === 'patrol') {
+        other.state = 'investigate';
+        other.lastSeenX = origin.x;
+        other.lastSeenZ = origin.z;
+        other.targetX = origin.x;
+        other.targetZ = origin.z;
+        other.searchPhase = 'moving_to_last_seen';
+        other.moveToLastSeenTimer = 9;
+      }
+    }
+
+    // Resolve hit outcome
+    if (bestHit?.kind === 'mutant') {
+      const c = bestHit.creature;
+      const dmg = computeShotDamage(spec.id, bestHit.dist, bestHit.isCrit);
+      const res = applyMutantDamage(c.hp, dmg);
+      c.hp = res.nextHp;
+      c.staggerTimer = Math.max(c.staggerTimer, spec.staggerSec);
+      this.audio.playMutantHit(res.killed);
+
+      if (res.killed) {
+        c.dead = true;
+        c.state = 'patrol';
+        c.vehicle.velocity.set(0, 0, 0);
+        c.windupProgress = 0;
+        // Move Jolt physics body out of walkable space while leaving the fallen 3D corpse visually at kill site
+        this.physics.teleportCreature(c.id, -220, -220);
+        this.arsenal = {
+          ...this.arsenal,
+          mutantsKilled: this.arsenal.mutantsKilled + 1,
+          hitMarkerKind: 'kill',
+          hitMarkerTimerSec: 0.45,
+          lastTargetName: `${c.name} [ELIMINATED]`,
+          lastTargetHpPct: 0,
+        };
+        const remaining = this.ai.creatures.filter((m) => !m.dead).length;
+        this.setBanner(
+          remaining === 0
+            ? `MUTANT KILLED: ${c.name} eliminated! All Sector 4 Stalker mutants neutralized (+45 CR)!`
+            : `MUTANT KILLED: ${c.name} eliminated (+45 CR) · ${remaining} mutant(s) remain in Sector 4!`,
+        );
+      } else {
+        // Wounded mutant immediately locks onto shooter!
+        c.lastSeenX = origin.x;
+        c.lastSeenZ = origin.z;
+        c.targetX = origin.x;
+        c.targetZ = origin.z;
+        const hpPct = Math.max(1, Math.round((c.hp / Math.max(1, c.maxHp)) * 100));
+        this.arsenal = {
+          ...this.arsenal,
+          hitMarkerKind: bestHit.isCrit ? 'crit' : 'hit',
+          hitMarkerTimerSec: 0.24,
+          lastTargetName: bestHit.isCrit ? `${c.name} (CRIT)` : c.name,
+          lastTargetHpPct: hpPct,
+        };
+      }
+    } else if (bestHit?.kind === 'sleeper') {
+      const s = bestHit.sleeper;
+      const dmg = computeShotDamage(spec.id, bestHit.dist, false);
+      const prev = this.sleeperHp.get(s.id) ?? SLEEPER_NEST_MAX_HP;
+      const next = Math.max(0, prev - dmg);
+      this.sleeperHp.set(s.id, next);
+      this.audio.playMutantHit(next <= 0);
+      if (next <= 0) {
+        s.awake = false;
+        s.group.visible = false;
+        this.arsenal = {
+          ...this.arsenal,
+          mutantsKilled: this.arsenal.mutantsKilled + 1,
+          hitMarkerKind: 'kill',
+          hitMarkerTimerSec: 0.4,
+          lastTargetName: `${s.label} [DESTROYED]`,
+          lastTargetHpPct: 0,
+        };
+        this.setBanner(`SLEEPER NEST DESTROYED: ${s.label} neutralized (+45 CR)!`);
+      } else {
+        s.awake = true;
+        this.arsenal = {
+          ...this.arsenal,
+          hitMarkerKind: 'hit',
+          hitMarkerTimerSec: 0.22,
+          lastTargetName: s.label,
+          lastTargetHpPct: Math.max(1, Math.round((next / SLEEPER_NEST_MAX_HP) * 100)),
+        };
+      }
+    } else if (bestHit?.kind === 'phantom' && this.phantomNode) {
+      this.phantomNode.active = false;
+      this.phantomNode.group.visible = false;
+      this.phantomNode.respawnCooldown = 26;
+      this.audio.playPhantomVanish();
+      this.arsenal = {
+        ...this.arsenal,
+        hitMarkerKind: 'kill',
+        hitMarkerTimerSec: 0.32,
+        lastTargetName: 'Psy-Phantom [BANISHED]',
+        lastTargetHpPct: 0,
+      };
+      this.setBanner('Psy-Phantom shattered by gunfire!');
+    }
+
+    this.emitHud();
+    return true;
+  }
+
   private onMouseDown = (e: MouseEvent) => {
     if (this.phase !== 'playing') return;
     this.audio.unlock();
+    if (e.button === 1) {
+      e.preventDefault();
+      this.dropTacticalPing('You');
+      return;
+    }
     if (e.button === 0) {
+      if (this.isPointerLocked && this.arsenal.equippedId) {
+        this.fireEquippedWeapon();
+        return;
+      }
       this.isDraggingLook = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
+      this.mouseDownX = e.clientX;
+      this.mouseDownY = e.clientY;
     }
   };
 
-  private onMouseUp = () => {
+  private onMouseUp = (e: MouseEvent) => {
+    const wasDragging = this.isDraggingLook;
     this.isDraggingLook = false;
+    if (
+      wasDragging &&
+      !this.isPointerLocked &&
+      e.button === 0 &&
+      this.phase === 'playing' &&
+      this.arsenal.equippedId &&
+      Math.hypot(e.clientX - this.mouseDownX, e.clientY - this.mouseDownY) < 6
+    ) {
+      this.fireEquippedWeapon();
+    }
   };
 
   private onMouseMove = (e: MouseEvent) => {
@@ -2626,16 +5605,61 @@ export class ChernobylEngine {
 
     if (this.phase !== 'playing' || wasHeld) return;
 
+    if (code === 'Escape' && this.activeMinigame) {
+      this.cancelMinigame();
+      return;
+    }
+    if (this.activeMinigame) return;
+
     if (code === 'KeyE') {
       this.performInteract();
+    } else if (code === 'Space' && this.arsenal.equippedId) {
+      e.preventDefault();
+      this.fireEquippedWeapon();
     } else if (code === 'KeyF') {
       this.toggleFlashlight();
+    } else if (code === 'KeyR') {
+      if (!this.reloadEquippedWeapon()) {
+        this.crankDynamoFlashlight();
+      }
+    } else if (code === 'Digit8') {
+      this.cycleFirearm(1);
+    } else if (code === 'KeyQ') {
+      this.dropTacticalPing('You');
     } else if (code === 'KeyT') {
       this.toggleCameraMode();
+    } else if (code === 'KeyV') {
+      this.toggleGasMask();
+    } else if (code === 'KeyB') {
+      this.swapGasMaskFilter();
+    } else if (code === 'KeyG') {
+      this.throwSteelBolt();
+    } else if (code === 'KeyC' || code === 'ControlLeft') {
+      this.toggleCrouch();
     } else if (code === 'Digit1') {
       this.useFirstAidKit();
     } else if (code === 'Digit2') {
       this.useAntiRadMedicine();
+    } else if (code === 'Digit3') {
+      this.throwFlare();
+    } else if (code === 'Digit4') {
+      this.deployAcousticDecoy();
+    } else if (code === 'Digit5') {
+      this.weldNearbyDoor();
+    } else if (code === 'Digit6') {
+      this.usePsyBlock();
+    } else if (code === 'Digit7') {
+      this.useMaintenanceKit();
+    } else if (code === 'KeyZ') {
+      this.activateOperatorRig();
+    } else if (code === 'KeyH') {
+      this.toggleDetector();
+    } else if (code === 'KeyX') {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      this.heldKeys.clear();
+      this.callbacks.onToggleCctv?.();
     }
   };
 
@@ -2659,6 +5683,10 @@ export class ChernobylEngine {
       const item = this.indoorItems.find((it) => it.id === data.interactId);
       return Boolean(item && !item.taken);
     }
+    if (data.kind === 'lore_item') {
+      const lore = this.loreNodes.find((l) => l.id === data.interactId);
+      return Boolean(lore && !lore.taken);
+    }
     if (data.kind === 'locked_box') {
       const box = this.chainedBoxes.find((b) => b.id === data.interactId);
       return Boolean(box && !box.opened);
@@ -2667,12 +5695,32 @@ export class ChernobylEngine {
       const safe = this.vaultSafes.find((s) => s.id === data.interactId);
       return Boolean(safe && !safe.opened);
     }
+    if (data.kind === 'zone_artifact') {
+      const artId = data.interactId.replace('artifact_', '') as ZoneArtifactId;
+      const node = this.artifactNodes.find((a) => a.id === artId);
+      return Boolean(node && !node.taken);
+    }
+    if (data.kind === 'supply_drop') {
+      return Boolean(this.supplyDropNode && this.supplyDropNode.landed && !this.supplyDropNode.looted);
+    }
+    if (data.kind === 'contraband') {
+      const coreId = data.interactId.replace('contraband_', '');
+      const node = this.contrabandNodes.find((c) => c.id === coreId);
+      return Boolean(node && !node.taken);
+    }
     return true;
   }
 
   private updateInteractRaycast() {
     this.nearbyPrompt = null;
     this.interactTargetId = null;
+
+    if (this.stealth.hidingLockerId) {
+      const locker = HIDING_LOCKERS.find((l) => l.id === this.stealth.hidingLockerId);
+      this.nearbyPrompt = `[E] Exit ${locker?.buildingName ?? 'Steel'} Locker · Hold [Shift] Breath`;
+      this.interactTargetId = this.stealth.hidingLockerId;
+      return;
+    }
 
     const px = this.physics.playerBody.position.x;
     const pz = this.physics.playerBody.position.z;
@@ -2764,13 +5812,59 @@ export class ChernobylEngine {
     if (data.kind === 'crafting_workshop') {
       this.nearbyPrompt = '[E] Open Sector 4 Crafting Workshop';
       this.interactTargetId = data.interactId;
+    } else if (data.kind === 'security_desk') {
+      this.nearbyPrompt = '[E] / [X] Access Pripyat CCTV Security Terminal';
+      this.interactTargetId = 'security_desk';
+    } else if (data.kind === 'contraband') {
+      const coreId = data.interactId.replace('contraband_', '');
+      const node = this.contrabandNodes.find((c) => c.id === coreId);
+      if (node && !node.taken) {
+        this.nearbyPrompt = `[E] Haul Contraband: ${node.label} (+120 CR · 6kg)`;
+        this.interactTargetId = data.interactId;
+      }
+    } else if (data.kind === 'locker') {
+      const locker = HIDING_LOCKERS.find((l) => l.id === data.interactId);
+      if (locker) {
+        const stash = this.lockerStashes.find((s) => s.lockerId === locker.id && !s.looted);
+        this.nearbyPrompt = stash
+          ? `[E] Open ${locker.buildingName} Locker — Grab ${stash.label}`
+          : `[E] Hide Inside ${locker.buildingName} Locker`;
+        this.interactTargetId = locker.id;
+      }
     } else if (data.kind === 'door') {
       const door = this.doors.find((d) => d.id === data.interactId);
       if (door) {
-        this.nearbyPrompt = door.isOpen
-          ? `[E] Close ${door.buildingName} Door`
-          : `[E] Open ${door.buildingName} Door`;
+        const weld = this.doorWelds.get(door.id);
+        if (door.isOpen) {
+          this.nearbyPrompt = `[E] Close ${door.buildingName} Door`;
+        } else if (weld && weld.strength > 0) {
+          this.nearbyPrompt = `[E] Unweld & Open ${door.buildingName} Door (Welded: ${weld.strength} hits)`;
+        } else {
+          this.nearbyPrompt =
+            this.tactical.doorWelders > 0
+              ? `[E] Open ${door.buildingName} Door · [5] Weld Shut`
+              : `[E] Open ${door.buildingName} Door`;
+        }
         this.interactTargetId = door.id;
+      }
+    } else if (data.kind === 'lore_item') {
+      const lore = this.loreNodes.find((l) => l.id === data.interactId);
+      if (lore && !lore.taken) {
+        this.nearbyPrompt = `[E] Collect ${lore.code}: ${lore.title}`;
+        this.interactTargetId = lore.id;
+      }
+    } else if (data.kind === 'zone_artifact') {
+      const artId = data.interactId.replace('artifact_', '') as ZoneArtifactId;
+      const node = this.artifactNodes.find((a) => a.id === artId);
+      if (node && !node.taken) {
+        const spec = ZONE_ARTIFACTS[artId];
+        this.nearbyPrompt = `[E] Collect Artifact: ${spec.name} (${spec.perkText})`;
+        this.interactTargetId = data.interactId;
+      }
+    } else if (data.kind === 'supply_drop') {
+      if (this.supplyDropNode && this.supplyDropNode.landed && !this.supplyDropNode.looted) {
+        this.nearbyPrompt = '[E] Loot Mi-8 Emergency Supply Crate';
+        this.interactTargetId = 'mi8_supply_drop';
       }
     } else if (data.kind === 'tool_pickup') {
       const pickup = this.toolPickups.find((t) => t.id === data.interactId);
@@ -2826,10 +5920,12 @@ export class ChernobylEngine {
           (p) => this.craftedParts.includes(p) && !this.installedParts.includes(p),
         ).length;
         this.interactTargetId = data.interactId;
-        if (check.ready) {
-          this.nearbyPrompt = `[E] Evacuate via ${info.vehicleName}`;
+        if (this.holdout?.active) {
+          this.nearbyPrompt = `${this.holdout.label} · ${Math.ceil(this.holdout.remainingSec)}s — DEFEND ZONE`;
+        } else if (check.ready) {
+          this.nearbyPrompt = `[E] Start Extraction Holdout — ${info.vehicleName}`;
         } else if (check.powerCount === 3 && check.partsCount + carryCount >= check.totalParts) {
-          this.nearbyPrompt = `[E] Install Final Parts & Evacuate via ${info.vehicleName}`;
+          this.nearbyPrompt = `[E] Install Final Parts & Start Extraction — ${info.vehicleName}`;
         } else if (carryCount > 0) {
           this.nearbyPrompt = `[E] Install ${carryCount} Part(s) onto ${info.vehicleName} (${check.partsCount}/${check.totalParts})`;
         } else {
@@ -2934,12 +6030,105 @@ export class ChernobylEngine {
       if (this.bannerTimer === 0) this.lastEventBanner = null;
     }
 
-    // Dynamic weather cycle every ~75s
-    this.weatherTimer -= dt;
-    if (this.weatherTimer <= 0) {
-      this.weatherTimer = 75;
-      const nextIdx = (WEATHER_ORDER.indexOf(this.weather) + 1) % WEATHER_ORDER.length;
-      this.setWeather(WEATHER_ORDER[nextIdx]);
+    // Dynamic weather cycle every ~75s (locked to Graphite Ash Squall if Permanent Ash Blizzard mutator is active)
+    if (!this.runConfig.mutators.includes('permanent_blizzard')) {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        this.weatherTimer = 75;
+        const nextIdx = (WEATHER_ORDER.indexOf(this.weather) + 1) % WEATHER_ORDER.length;
+        this.setWeather(WEATHER_ORDER[nextIdx]);
+      }
+    }
+
+    // Animate flickering diegetic emergency guide lights & workshop beacon
+    for (const g of this.wayfindingGuideLights) {
+      const flick = Math.sin(this.elapsedSec * 7.2 + g.phase) > -0.78 ? 1.85 : 0.35;
+      g.mat.emissiveIntensity = flick;
+    }
+    if (this.workshopBeaconMat) {
+      this.workshopBeaconMat.opacity = 0.11 + Math.sin(this.elapsedSec * 2.1) * 0.04;
+    }
+
+    // Tick Phase II Blackout Surge timer & floodlight flicker
+    if (this.surgeTimeLeft > 0) {
+      this.surgeTimeLeft = Math.max(0, this.surgeTimeLeft - dt);
+      const surgeFlicker = Math.sin(this.elapsedSec * 31.0) > 0 ? 1.0 : 0.15;
+      for (const fl of this.floodlights) {
+        if (fl.light) fl.light.intensity = 14 * surgeFlicker;
+      }
+      if (this.surgeTimeLeft === 0) {
+        this.syncBreakersVisual();
+        this.setBanner('Blackout Surge subsided — stay sharp, the pack remains alerted.');
+      }
+    }
+
+    // Tick Phase III Extraction Defense Holdout countdown!
+    if (this.holdout?.active) {
+      this.holdout = {
+        ...this.holdout,
+        remainingSec: Math.max(0, this.holdout.remainingSec - dt),
+      };
+      if (this.holdout.remainingSec <= 0) {
+        this.holdout = null;
+        this.setBanner(`Extraction launch complete via ${ESCAPE_MODE_INFO[this.escapeMode].vehicleName}!`);
+        this.startEndingCutscene(resolveVictoryEndingKind(this.escapeMode));
+        return;
+      }
+    }
+
+    // Step active 3D Flares & Acoustic Decoys
+    for (let i = this.activeLures.length - 1; i >= 0; i--) {
+      const lure = this.activeLures[i];
+      lure.timeLeft -= dt;
+      const pulse = 0.65 + Math.sin(this.elapsedSec * (lure.kind === 'flare' ? 18 : 8)) * 0.35;
+      lure.ringMat.opacity = 0.45 * pulse;
+      if (lure.light) {
+        lure.light.intensity = (lure.kind === 'flare' ? 11 : 6) * pulse;
+      }
+      if (lure.kind === 'decoy') {
+        lure.chirpAcc += dt;
+        if (lure.chirpAcc >= 2.2) {
+          lure.chirpAcc = 0;
+          this.audio.playRadioChirp();
+        }
+      }
+      if (lure.timeLeft <= 0) {
+        this.scene.remove(lure.group);
+        this.activeLures.splice(i, 1);
+      }
+    }
+
+    // Native Xbox / PlayStation Controller polling via Web Gamepad API
+    let gpMoveFwd = 0;
+    let gpMoveStrafe = 0;
+    let gpSprint = false;
+    const rawPads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
+    const activePad = rawPads ? Array.from(rawPads).find((p) => p && p.connected) ?? null : null;
+    const gpFrame = pollGamepadInput(
+      activePad,
+      this.prevGamepadButtons,
+      this.userSettings.lookSensitivity,
+      this.userSettings.invertY,
+    );
+    this.prevGamepadButtons = gpFrame.nextButtons;
+    this.gamepadConnected = gpFrame.connected;
+    if (gpFrame.connected) {
+      gpMoveFwd = gpFrame.moveForward;
+      gpMoveStrafe = gpFrame.moveStrafe;
+      gpSprint = gpFrame.sprint;
+      this.yaw -= gpFrame.lookDeltaX * 2.55 * dt;
+      this.pitch = Math.max(-1.1, Math.min(1.1, this.pitch - gpFrame.lookDeltaY * 1.95 * dt));
+      if (gpFrame.justPressed.interact) this.performInteract();
+      if (gpFrame.justPressed.toggleCamera) this.toggleCameraMode();
+      if (gpFrame.justPressed.throwFlare) this.throwFlare();
+      if (gpFrame.justPressed.toggleFlashlight) this.toggleFlashlight();
+      if (gpFrame.justPressed.useFirstAid) this.useFirstAidKit();
+      if (gpFrame.justPressed.useAntiRad) this.useAntiRadMedicine();
+      if (gpFrame.justPressed.deployDecoy) this.deployAcousticDecoy();
+      if (gpFrame.justPressed.weldDoor) this.weldNearbyDoor();
+      if (gpFrame.justPressed.toggleRadar) this.callbacks.onToggleRadar?.();
+      if (gpFrame.justPressed.openWorkshop) this.callbacks.onOpenCraftingWorkshop?.();
+      if (gpFrame.justPressed.pause) this.callbacks.onTogglePause?.();
     }
 
     // Sim hitstop on heavy creature impacts (camera shake still ticks in real dt)
@@ -2954,26 +6143,184 @@ export class ChernobylEngine {
     if (this.heldKeys.has('ArrowLeft')) this.yaw += turnSpeed * dt;
     if (this.heldKeys.has('ArrowRight')) this.yaw -= turnSpeed * dt;
 
-    // Movement input (unified Keyboard + Mobile Virtual Thumbstick)
+    // Tick Steel Bolt cooldown, Dynamo cooldown, dynamo beam flare, flying steel bolts, hazard discharge timers & creature stun timers
+    this.boltCooldownSec = Math.max(0, this.boltCooldownSec - dt);
+    this.dynamoCooldownSec = Math.max(0, this.dynamoCooldownSec - dt);
+    this.dynamoFlashBoost = Math.max(0, this.dynamoFlashBoost - dt);
+    this.recentImpulseNoise = Math.max(0, this.recentImpulseNoise - dt * 28);
+    this.hazardTriggerCooldown = Math.max(0, this.hazardTriggerCooldown - dt);
+    if (this.paBroadcast && Date.now() >= this.paBroadcast.expiresAt) {
+      this.paBroadcast = null;
+    }
+
+    // Animate & prune expired 3D Tactical Pings
+    if (this.activePings.length > 0) {
+      const surviving = pruneExpiredPings(this.activePings, Date.now());
+      if (surviving.length !== this.activePings.length) {
+        const keepIds = new Set(surviving.map((p) => p.id));
+        for (const [id, mesh] of this.pingMeshes.entries()) {
+          if (!keepIds.has(id)) {
+            this.scene.remove(mesh.group);
+            this.pingMeshes.delete(id);
+          }
+        }
+        this.activePings = surviving;
+      }
+      for (const ping of this.activePings) {
+        const vis = this.pingMeshes.get(ping.id);
+        if (vis) {
+          vis.diamond.rotation.y += dt * 3.1;
+          vis.diamond.position.y = 2.35 + Math.sin(this.elapsedSec * 4.2) * 0.22;
+          if (vis.labelSprite) {
+            vis.labelSprite.position.y = 3.25 + Math.sin(this.elapsedSec * 4.2) * 0.15;
+          }
+          vis.ringMat.opacity = 0.48 + Math.sin(this.elapsedSec * 6.5) * 0.3;
+        }
+      }
+    }
+
+    // Realistic Soviet fluorescent ballast ignition & steady buzz on powered indoor fixtures
+    for (const fx of this.indoorFixtures) {
+      if (!this.breakers[fx.breakerIndex]) continue;
+      if (fx.ignitedAtSec === null) fx.ignitedAtSec = this.elapsedSec;
+      const flicker = computeFluorescentBallastFlicker(this.elapsedSec, fx.ignitedAtSec, fx.phase);
+      fx.bulbMat.emissiveIntensity = 2.25 * flicker;
+      if (fx.light) fx.light.intensity = fx.baseIntensity * flicker;
+    }
+    this.stunnedIdsScratch.clear();
+    for (const [cid, rem] of this.creatureStunTimers.entries()) {
+      const next = rem - dt;
+      if (next <= 0) this.creatureStunTimers.delete(cid);
+      else {
+        this.creatureStunTimers.set(cid, next);
+        this.stunnedIdsScratch.add(cid);
+      }
+    }
+
+    for (const hn of this.hazardNodes) {
+      if (hn.runtime.dischargedTimer > 0) {
+        hn.runtime.dischargedTimer = Math.max(0, hn.runtime.dischargedTimer - dt);
+      }
+      if (hn.revealedSec > 0) {
+        hn.revealedSec = Math.max(0, hn.revealedSec - dt);
+      }
+      const active = hn.runtime.dischargedTimer <= 0;
+      hn.sparkGroup.visible = active;
+      hn.sparkGroup.rotation.y += dt * (hn.runtime.kind === 'vortex' ? 2.4 : 4.2);
+      const pulse = active ? 0.55 + Math.sin(this.elapsedSec * 9.5 + hn.runtime.x) * 0.35 : 0.08;
+      hn.ringMat.opacity = active ? 0.42 * pulse : 0.08;
+      if (hn.light) {
+        hn.light.intensity = active ? 4.8 * pulse : 0.25;
+      }
+    }
+
+    for (let i = this.thrownBolts.length - 1; i >= 0; i--) {
+      const bolt = this.thrownBolts[i];
+      bolt.life -= dt;
+      bolt.vel.y -= 16.5 * dt;
+      bolt.pos.addScaledVector(bolt.vel, dt);
+      bolt.mesh.position.copy(bolt.pos);
+      bolt.mesh.rotation.x += dt * 11;
+      bolt.mesh.rotation.z += dt * 8;
+
+      const gy = this.terrain3d.storage.getHeightAt(bolt.pos.x, bolt.pos.z);
+      const discharged = checkBoltDischargesHazard(
+        bolt.pos.x,
+        bolt.pos.z,
+        this.hazardNodes.map((h) => h.runtime),
+      );
+      if (discharged) {
+        const hitNode = this.hazardNodes.find((h) => h.runtime.id === discharged.id);
+        if (hitNode) {
+          hitNode.runtime.dischargedTimer = discharged.dischargedTimer;
+          hitNode.revealedSec = 22;
+        }
+        this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 46);
+        this.audio.playBreakerSwitch();
+        this.setBanner(`Steel Bolt discharged ${discharged.label} — safe corridor open for 8s!`);
+        this.scene.remove(bolt.mesh);
+        this.thrownBolts.splice(i, 1);
+        continue;
+      }
+
+      if (bolt.pos.y <= gy + 0.08 || bolt.life <= 0) {
+        this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 36);
+        this.audio.playFlashlightClick();
+        this.scene.remove(bolt.mesh);
+        this.thrownBolts.splice(i, 1);
+      }
+    }
+
+    const movementLocked = Boolean(this.stealth.hidingLockerId || this.activeMinigame);
     const keyFwd =
-      (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
-      (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
-    const keyStrafe = (this.heldKeys.has('KeyD') ? 1 : 0) - (this.heldKeys.has('KeyA') ? 1 : 0);
-    const moveFwd = Math.max(-1, Math.min(1, keyFwd + this.virtualMove.y));
-    const moveStrafe = Math.max(-1, Math.min(1, keyStrafe + this.virtualMove.x));
-    const wantsSprint =
-      (this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.virtualMove.sprint) &&
-      moveFwd > 0.15 &&
-      this.stamina > 8;
+      movementLocked
+        ? 0
+        : (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
+          (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
+    const keyStrafe = movementLocked ? 0 : (this.heldKeys.has('KeyD') ? 1 : 0) - (this.heldKeys.has('KeyA') ? 1 : 0);
+    const moveFwd = movementLocked ? 0 : Math.max(-1, Math.min(1, keyFwd + this.virtualMove.y + gpMoveFwd));
+    const moveStrafe = movementLocked ? 0 : Math.max(-1, Math.min(1, keyStrafe + this.virtualMove.x + gpMoveStrafe));
+    const shiftHeld = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.virtualMove.sprint || gpSprint;
+    const wantsSprint = !movementLocked && !this.stealth.crouched && shiftHeld && moveFwd > 0.15 && this.stamina > 8;
+
+    const artMods = computeArtifactModifiers(this.equippedArtifacts);
+    const bandageStep = stepBandageChannel(this.bandage, dt, wantsSprint);
+    this.bandage = bandageStep.next;
+    if (bandageStep.cancelled) {
+      this.setBanner('Field bandaging cancelled by sprinting!');
+    } else if (bandageStep.completed) {
+      const res = applyFirstAid(this.vitals);
+      const healBonus = OPERATOR_CLASSES[this.operatorClass]?.firstAidHealBonus ?? 0;
+      if (res.used) {
+        this.vitals =
+          healBonus > 0
+            ? { ...res.vitals, health: Math.min(100, res.vitals.health + healBonus) }
+            : res.vitals;
+      } else if (this.vitals.firstAidKits > 0) {
+        this.vitals = { ...this.vitals, firstAidKits: this.vitals.firstAidKits - 1 };
+      }
+      this.audio.playMedkit();
+      this.setBanner(
+        healBonus > 0
+          ? `Wounds bandaged & bleeding stopped (+${healBonus} Medic bonus)!`
+          : 'Wounds bandaged — bleeding & blood-scent stopped!',
+      );
+      this.emitHud();
+    } else if (this.bandage.active) {
+      this.bandageWrapSoundAcc += dt;
+      if (this.bandageWrapSoundAcc >= 1.15) {
+        this.bandageWrapSoundAcc = 0;
+        this.audio.playBandageWrap();
+      }
+    }
+
+    const salvageTotal = Object.values(this.inventory).reduce((a, b) => a + b, 0);
+    this.encumbrance = computeEncumbranceState({
+      craftedPartsCount: this.craftedParts.length,
+      contrabandCount: this.contrabandCount,
+      salvageCount: salvageTotal,
+      hasHeavyHarness: this.unlockedUpgrades.includes('gear_heavy_harness'),
+    });
+    const encMods = getEncumbranceMovementModifiers(this.encumbrance.tier);
+    const detectorMoveMult = this.detectorActive ? 0.86 : 1.0;
 
     const weatherCfg = WEATHER_CONFIGS[this.weather];
     const injuredPenalty = this.vitals.status === 'injured' ? 0.38 : 1.0;
-    const baseSpeed = (wantsSprint ? 7.6 : 4.8) * weatherCfg.outdoorMoveMultiplier * injuredPenalty;
+    const crouchMult = this.stealth.crouched ? 0.56 : 1.0;
+    const bandageMoveMult = this.bandage.active ? 0.45 : 1.0;
+    const baseSpeed =
+      (wantsSprint ? 7.6 : 4.8) *
+      weatherCfg.outdoorMoveMultiplier *
+      injuredPenalty *
+      crouchMult *
+      bandageMoveMult *
+      encMods.speedMult *
+      detectorMoveMult;
 
     if (wantsSprint && (Math.abs(moveFwd) > 0.05 || Math.abs(moveStrafe) > 0.05)) {
-      this.stamina = Math.max(0, this.stamina - 22 * dt);
+      this.stamina = Math.max(0, this.stamina - 22 * encMods.staminaDrainMult * dt);
     } else {
-      this.stamina = Math.min(100, this.stamina + 14 * dt);
+      this.stamina = Math.min(100, this.stamina + 14 * artMods.staminaRegenMult * dt);
     }
 
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -3017,10 +6364,10 @@ export class ChernobylEngine {
       }
     }
 
-    // Collect Yuka desired velocities for all 4 Anomaly Creatures to drive their JoltPhysics rigid bodies
+    // Collect Yuka desired velocities for all living Anomaly Creatures to drive their JoltPhysics rigid bodies
     this.creatureVelScratch.clear();
     for (const c of this.ai.creatures) {
-      this.creatureVelScratch.set(c.id, { vx: c.vehicle.velocity.x, vz: c.vehicle.velocity.z });
+      this.creatureVelScratch.set(c.id, c.dead ? { vx: 0, vz: 0 } : { vx: c.vehicle.velocity.x, vz: c.vehicle.velocity.z });
     }
     const stormWind =
       this.weather === 'ash_blizzard'
@@ -3029,11 +6376,12 @@ export class ChernobylEngine {
           ? { x: 1.5 + Math.sin(this.elapsedSec * 0.9) * 0.7, z: 0.6 }
           : undefined;
 
-    // Step real jrouwe/JoltPhysics WASM rigid-body simulation (player + 4 creatures + dynamic props + kinematic doors)
+    // Step real jrouwe/JoltPhysics WASM rigid-body simulation (player + living creatures + dynamic props + kinematic doors)
     this.physics.step(dt, _vec3.x, _vec3.z, this.creatureVelScratch, stormWind);
 
-    // Sync JoltPhysics-resolved creature coordinates back to Yuka so walls, closed doors & crates physically block/deflect them
+    // Sync JoltPhysics-resolved creature coordinates back to Yuka (skip dead corpses so fallen bodies remain in place)
     for (const c of this.ai.creatures) {
+      if (c.dead) continue;
       const resolved = this.physics.getCreaturePosition(c.id);
       if (resolved) {
         c.vehicle.position.set(resolved.x, 0, resolved.z);
@@ -3045,21 +6393,110 @@ export class ChernobylEngine {
     const horizontalSpeed = Math.hypot(_vec3.x, _vec3.z);
     const indoors = this.isPlayerIndoors(px, pz);
 
-    // Distance-synced head bob & surface-aware indoor/outdoor footsteps
-    if (horizontalSpeed > 0.4) {
+    const isHiding = Boolean(this.stealth.hidingLockerId);
+    const breathRes = stepBreathHold(this.stealth, isHiding && shiftHeld, dt);
+    this.stealth = breathRes.stealth;
+    if (breathRes.gasped) {
+      this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 58);
+      this.audio.playPlayerHurt();
+      this.setBanner('Out of breath! Audible gasp inside locker!');
+    }
+    const baseNoiseLevel = computePlayerNoiseLevel({
+      horizontalSpeed,
+      sprinting: wantsSprint,
+      crouched: this.stealth.crouched,
+      hidingInLocker: isHiding,
+      holdingBreath: this.stealth.holdingBreath,
+      flashlightOn: this.flashlightOn,
+      operatorClass: this.operatorClass,
+      weather: this.weather,
+      recentImpulseNoise: this.recentImpulseNoise,
+    });
+    const bloodScent = computeBloodScentBonus(this.bandage.bleeding);
+    const noiseLevel = Math.min(100, Math.round(baseNoiseLevel * artMods.noiseMult + bloodScent.noiseBoost));
+    this.stealth = { ...this.stealth, noiseLevel };
+
+    // Animate glowing floating Zone Artifacts & descending Mi-8 Supply Drop crate
+    for (let i = 0; i < this.artifactNodes.length; i++) {
+      const an = this.artifactNodes[i];
+      if (an.taken) continue;
+      an.core.position.y = an.baseY + Math.sin(this.elapsedSec * 2.6 + i * 2.1) * 0.14;
+      an.core.rotation.y += dt * 1.45;
+      an.ring.position.y = an.core.position.y;
+      an.ring.rotation.z += dt * 2.1;
+    }
+    if (this.supplyDropNode) {
+      const sd = this.supplyDropNode;
+      if (!sd.landed) {
+        sd.altitude = Math.max(0, sd.altitude - 3.6 * dt);
+        sd.crateGroup.position.y = sd.altitude;
+        sd.crateGroup.rotation.y += dt * 0.65;
+        if (sd.altitude <= 0.02) {
+          sd.landed = true;
+          sd.crateGroup.position.y = 0;
+          sd.chuteGroup.visible = false;
+          this.audio.playDoorToggle(false, { x: sd.x, y: sd.groundY + 0.5, z: sd.z });
+          this.setBanner('Mi-8 Supply Crate has touched down in Central Courtyard — loot it before anomalies swarm!');
+        }
+      }
+      if (!sd.looted) {
+        sd.flareTimer = Math.max(0, sd.flareTimer - dt);
+        sd.smokeColumn.rotation.y += dt * 0.9;
+        sd.smokeMat.opacity = 0.24 + Math.sin(this.elapsedSec * 7.5) * 0.08;
+      }
+    }
+
+    // Spawn faint 3D crimson blood-drop markers when bleeding and moving
+    if (this.bandage.bleeding && horizontalSpeed > 0.45 && !isHiding) {
+      this.bloodDropAcc += dt;
+      if (this.bloodDropAcc >= 1.35) {
+        this.bloodDropAcc = 0;
+        const dropY = this.terrain3d.storage.getHeightAt(px, pz) + 0.04;
+        const dropMesh = new THREE.Mesh(this.bloodDropGeo, this.bloodDropMat);
+        dropMesh.rotation.x = -Math.PI / 2;
+        dropMesh.position.set(px + (Math.random() - 0.5) * 0.25, dropY, pz + (Math.random() - 0.5) * 0.25);
+        this.scene.add(dropMesh);
+        this.bloodDrops.push({ mesh: dropMesh, age: 0 });
+        if (this.bloodDrops.length > 16) {
+          const old = this.bloodDrops.shift();
+          if (old) this.scene.remove(old.mesh);
+        }
+      }
+    }
+    for (let i = this.bloodDrops.length - 1; i >= 0; i--) {
+      this.bloodDrops[i].age += dt;
+      if (this.bloodDrops[i].age >= 32) {
+        this.scene.remove(this.bloodDrops[i].mesh);
+        this.bloodDrops.splice(i, 1);
+      }
+    }
+
+    if (horizontalSpeed > 0.4 && !isHiding) {
       this.walkCycle += horizontalSpeed * dt * 2.1;
       this.stepDistAcc += horizontalSpeed * dt;
-      if (this.stepDistAcc > 2.3) {
+      if (this.stepDistAcc > (this.stealth.crouched ? 3.1 : 2.3)) {
         this.stepDistAcc = 0;
         this.audio.playFootstep(wantsSprint, indoors);
       }
     }
 
-    // Camera position, smooth sprint FOV kick, & harmonic trauma shake (game-feel + camera-systems skills)
-    const groundOffsetY = this.physics.playerBody.position.y - 0.56;
-    const eyeHeight = groundOffsetY + (this.vitals.status === 'injured' ? 0.92 : 1.72);
+    const activeLocker = isHiding ? HIDING_LOCKERS.find((l) => l.id === this.stealth.hidingLockerId) : null;
+    const camAnchorX = activeLocker ? activeLocker.x : px;
+    const camAnchorZ = activeLocker ? activeLocker.z : pz;
+    const groundOffsetY = activeLocker
+      ? this.terrain3d.storage.getHeightAt(activeLocker.x, activeLocker.z)
+      : this.physics.playerBody.position.y - 0.56;
+    const stanceHeight =
+      this.vitals.status === 'injured'
+        ? 0.92
+        : this.stealth.crouched
+          ? 1.22
+          : isHiding
+            ? 1.56
+            : 1.72;
+    const eyeHeight = groundOffsetY + stanceHeight;
     const bobScale = 0.25 + 0.75 * this.userSettings.cameraShakeScale;
-    const bobY = Math.sin(this.walkCycle) * 0.042 * bobScale * Math.min(1, horizontalSpeed / 4);
+    const bobY = isHiding ? 0 : Math.sin(this.walkCycle) * 0.042 * bobScale * Math.min(1, horizontalSpeed / 4);
     const shakeVec = computeHarmonicShake(
       this.cameraTrauma,
       this.elapsedSec,
@@ -3077,13 +6514,12 @@ export class ChernobylEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    if (this.cameraMode === 'third_person') {
-      // Sync local player Yellow Protective Hazmat Suit visual + walk/sprint/injured posture
+    if (this.cameraMode === 'third_person' && !isHiding) {
       this.localPlayerVisual.group.position.set(px, groundOffsetY, pz);
       this.localPlayerVisual.group.rotation.y = this.yaw + Math.PI;
       const isInj = this.vitals.status === 'injured';
-      this.localPlayerVisual.bodyGroup.position.y = isInj ? -0.42 : 0;
-      this.localPlayerVisual.bodyGroup.rotation.x = isInj ? 0.42 : 0;
+      this.localPlayerVisual.bodyGroup.position.y = isInj ? -0.42 : this.stealth.crouched ? -0.28 : 0;
+      this.localPlayerVisual.bodyGroup.rotation.x = isInj ? 0.42 : this.stealth.crouched ? 0.2 : 0;
       this.localPlayerVisual.statusMat.color.setHex(isInj ? 0xef5348 : 0x52d68a);
       this.localPlayerVisual.statusMat.emissive.setHex(isInj ? 0xef5348 : 0x52d68a);
 
@@ -3100,7 +6536,6 @@ export class ChernobylEngine {
         this.localPlayerVisual.rightArm.rotation.x = -0.32;
       }
 
-      // Over-the-right-shoulder cinematic third-person camera with rigid wall spring-arm collision
       const backDist = 3.25;
       const shoulderRight = 0.52;
       const desiredCamX = px + Math.sin(this.yaw) * backDist + Math.cos(this.yaw) * shoulderRight;
@@ -3121,20 +6556,28 @@ export class ChernobylEngine {
       this.camera.rotation.x = this.pitch - 0.08 + shakeVec.pitch;
       this.camera.rotation.z = shakeVec.roll;
     } else {
-      this.camera.position.set(px + shakeVec.x, eyeHeight + bobY + shakeVec.y, pz);
+      this.camera.position.set(camAnchorX + shakeVec.x, eyeHeight + bobY + shakeVec.y, camAnchorZ);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.yaw;
       this.camera.rotation.x = this.pitch + shakeVec.pitch;
       this.camera.rotation.z = shakeVec.roll;
     }
 
-    // Flashlight battery drain & recharge + First-person / Third-person Yellow Hazmat flashlight glow
+    // Flashlight battery drain & recharge + Blind Flashlight Flicker mutator + Gear Wear & Detector trade-off
+    const wearFlashFlicker =
+      this.gearWear.flashlightCondition < 40 && Math.sin(this.elapsedSec * 23.0) < -0.55 ? 0.28 : 1.0;
+    const detectorDimMult = this.detectorActive ? 0.42 : 1.0;
     if (this.flashlightOn && this.flashlightBattery > 0) {
       this.flashlightBattery = Math.max(0, this.flashlightBattery - 0.45 * dt);
-      const flicker = this.flashlightBattery < 15 && Math.random() < 0.25 ? 0.3 : 1.0;
-      this.flashlight.intensity = 4.8 * flicker;
-      this.fpArm.lensMat.emissiveIntensity = 2.4 * flicker;
-      this.localPlayerVisual.flashlightLensMat.emissiveIntensity = 2.4 * flicker;
+      const lowBatFlicker = this.flashlightBattery < 15 && Math.random() < 0.25 ? 0.3 : 1.0;
+      const mutatorFlicker = computeFlashlightFlickerMult(
+        this.elapsedSec,
+        this.runConfig.mutators.includes('blind_flashlight'),
+      );
+      const flicker = lowBatFlicker * mutatorFlicker * wearFlashFlicker * detectorDimMult;
+      this.flashlight.intensity = (4.8 + this.dynamoFlashBoost * 6.5) * flicker;
+      this.fpArm.lensMat.emissiveIntensity = (2.4 + this.dynamoFlashBoost * 2.2) * flicker;
+      this.localPlayerVisual.flashlightLensMat.emissiveIntensity = (2.4 + this.dynamoFlashBoost * 2.2) * flicker;
     } else {
       this.flashlight.intensity = 0;
       this.fpArm.lensMat.emissiveIntensity = 0.08;
@@ -3145,11 +6588,130 @@ export class ChernobylEngine {
     const armSwayY = Math.sin(this.walkCycle) * 0.014 * Math.min(1, horizontalSpeed / 4) + Math.sin(this.elapsedSec * 1.8) * 0.004;
     this.fpArm.group.position.set(0.32 + armSwayX, -0.27 + armSwayY, -0.36);
 
-    // Radiation hotspot near northern Reactor Sarcophagus (z < -30)
+    const hazardContact = isHiding
+      ? { triggered: null, geigerBoost: 0, pullX: 0, pullZ: 0, damage: 0 }
+      : evaluateHazardContact(
+          px,
+          pz,
+          this.hazardNodes.map((h) => h.runtime),
+        );
+    if (hazardContact.triggered && this.hazardTriggerCooldown <= 0) {
+      this.hazardTriggerCooldown = 2.4;
+      const hitNode = this.hazardNodes.find((h) => h.runtime.id === hazardContact.triggered!.id);
+      if (hitNode) {
+        hitNode.runtime.dischargedTimer = 4.5;
+        hitNode.revealedSec = 25;
+      }
+      const scaledHazardDamage = Math.max(1, Math.round(hazardContact.damage * artMods.electroDamageMult));
+      this.vitals = {
+        ...this.vitals,
+        health: Math.max(1, this.vitals.health - scaledHazardDamage),
+      };
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.85);
+      this.audio.playPlayerHurt();
+      this.audio.playBreakerSwitch();
+      this.setBanner(
+        `ANOMALY HAZARD: Caught in ${hazardContact.triggered.label}! Throw a Steel Bolt [G] to safely discharge!`,
+      );
+    }
+
+    for (const c of this.ai.creatures) {
+      if (this.creatureStunTimers.has(c.id)) continue;
+      const cx = c.vehicle.position.x;
+      const cz = c.vehicle.position.z;
+      for (const hn of this.hazardNodes) {
+        if (hn.runtime.kind !== 'electro' || hn.runtime.dischargedTimer > 0) continue;
+        if (Math.hypot(cx - hn.runtime.x, cz - hn.runtime.z) <= hn.runtime.radius + 0.6) {
+          this.creatureStunTimers.set(c.id, ELECTRO_CREATURE_STUN_SEC);
+          hn.runtime.dischargedTimer = 6.5;
+          hn.revealedSec = 25;
+          this.blackBox = {
+            ...this.blackBox,
+            electroStuns: this.blackBox.electroStuns + 1,
+            events: [
+              ...this.blackBox.events,
+              { t: Math.round(this.elapsedSec), x: Math.round(cx), z: Math.round(cz), kind: 'electro_stun', label: `${c.name} Stunned` },
+            ],
+          };
+          this.audio.playBreakerSwitch();
+          this.audio.playCreatureScreech({
+            x: cx,
+            y: this.terrain3d.storage.getHeightAt(cx, cz) + 1.4,
+            z: cz,
+          });
+          this.setBanner(`ELECTRO-ARC TRAP: ${c.name} stunned for ${ELECTRO_CREATURE_STUN_SEC}s!`);
+          break;
+        }
+      }
+    }
+
     const nearHotspot = pz < -30;
-    const radStep = stepRadiationClock(this.radiationTimeLeft, this.vitals, this.weather, nearHotspot, dt);
+    const maskStep = stepGasMask(this.gasMask, this.weather, nearHotspot || Boolean(hazardContact.triggered), dt);
+    this.gasMask = maskStep.mask;
+    const sealWearPenalty = this.gearWear.gasMaskSeal < 45 ? 1.24 : 1.0;
+    const diffCfgStep = DIFFICULTY_CONFIGS[this.runConfig.difficulty] ?? DIFFICULTY_CONFIGS.standard;
+    const radStep = stepRadiationClock(
+      this.radiationTimeLeft,
+      this.vitals,
+      this.weather,
+      nearHotspot,
+      dt * diffCfgStep.radiationDrainMult * maskStep.radiationProtectionMult * sealWearPenalty,
+    );
     this.radiationTimeLeft = radStep.radiationTimeLeft;
-    this.vitals = radStep.vitals;
+    this.vitals =
+      artMods.radSicknessPerSec !== 0
+        ? {
+            ...radStep.vitals,
+            radiationSickness: Math.max(
+              0,
+              Math.min(99, radStep.vitals.radiationSickness + artMods.radSicknessPerSec * dt),
+            ),
+          }
+        : radStep.vitals;
+
+    // Periodic Chernobyl Blowout / Emission Event cycle
+    const isShelteredFromBlowout = indoors || isHiding;
+    const blowoutStep = stepBlowoutCycle(this.blowout, dt, isShelteredFromBlowout, this.runConfig.difficulty);
+    this.blowout = blowoutStep.next;
+    if (blowoutStep.sirenStarted) {
+      this.audio.playBlowoutSiren();
+      this.triggerPaBroadcast(PA_BROADCAST_LINES.blowout_warning, 'blowout');
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.35);
+      this.setBanner('BLOWOUT IMMINENT (25s) — GET INSIDE A BUILDING OR HIDING LOCKER!');
+      this.callbacks.onSystemChat?.('CIVIL DEFENSE ALERT: Psionic Blowout emission incoming in 25 seconds — seek indoor concrete shelter!');
+    }
+    if (blowoutStep.waveStarted) {
+      this.wasInActiveBlowout = true;
+      this.audio.playBlowoutWave();
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.72);
+      this.setBanner('CHERNOBYL BLOWOUT ACTIVE — STAY INDOORS UNTIL EMISSION CLEARS!');
+    }
+    if (blowoutStep.exposedDamage > 0) {
+      const nextHp = this.vitals.health - blowoutStep.exposedDamage;
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.42);
+      if (nextHp <= 0) {
+        this.vitals = { ...this.vitals, health: 0, status: 'dead' };
+        this.causeOfDeath = 'Lethal Chernobyl Blowout Emission';
+        this.startEndingCutscene(resolveGameOverEndingKind('radiation'));
+        return;
+      }
+      this.vitals = { ...this.vitals, health: nextHp };
+    }
+    if (blowoutStep.waveEnded) {
+      if (this.wasInActiveBlowout) {
+        this.wasInActiveBlowout = false;
+        this.blackBox = {
+          ...this.blackBox,
+          blowoutsSurvived: this.blackBox.blowoutsSurvived + 1,
+          events: [
+            ...this.blackBox.events,
+            { t: Math.round(this.elapsedSec), x: Math.round(px), z: Math.round(pz), kind: 'blowout', label: 'Blowout Survived' },
+          ],
+        };
+      }
+      this.triggerPaBroadcast(PA_BROADCAST_LINES.blowout_clear, 'clear');
+      this.setBanner('Blowout emission subsiding — safe to resume surface operations.');
+    }
 
     if (radStep.diedOfRadiation) {
       this.causeOfDeath = 'Lethal Acute Radiation Poisoning';
@@ -3236,9 +6798,14 @@ export class ChernobylEngine {
       this.breakerPositions,
       this.escapePosScratch,
       (creature) => {
-        // Creature strike handler on local player (leaves injured first!)
         const res = resolveCreatureStrike(this.vitals, creature.damage);
         this.vitals = res.vitals;
+        this.bandage = { ...this.bandage, bleeding: true, active: false, progressSec: 0 };
+        this.blackBox = { ...this.blackBox, hitsTaken: this.blackBox.hitsTaken + 1 };
+        this.gasMask = crackGasMaskVisor(this.gasMask);
+        if (this.activeMinigame) {
+          this.activeMinigame = null;
+        }
         this.cameraTrauma = 1.0;
         this.hitstopTimer = 0.065;
         this.audio.playPlayerHurt();
@@ -3296,6 +6863,17 @@ export class ChernobylEngine {
             this.syncBreakersVisual();
             this.audio.playBreakerSwitch();
             this.callbacks.onBreakerRepaired?.(offlineIdx);
+            const bp = this.breakerPositions[offlineIdx];
+            if (bp) {
+              this.blackBox = {
+                ...this.blackBox,
+                events: [
+                  ...this.blackBox.events,
+                  { t: Math.round(this.elapsedSec), x: Math.round(bp.x), z: Math.round(bp.z), kind: 'breaker', label: `Breaker #${offlineIdx + 1}` },
+                ],
+              };
+            }
+            this.handleBreakerEscalation(this.breakers.filter(Boolean).length);
             this.callbacks.onBotChat(
               bot.name,
               `Breaker #${offlineIdx + 1} is online! Power grid stabilizing.`,
@@ -3328,14 +6906,58 @@ export class ChernobylEngine {
       (creature, doorId, buildingName) => {
         const door = this.doors.find((d) => d.id === doorId);
         if (door && !door.isOpen) {
-          door.isOpen = true;
-          door.lampMat.color.setHex(0xef5348);
-          door.lampMat.emissive.setHex(0xd6281c);
           const breachPos = {
             x: door.hingeWorldPos.x,
             y: door.hingeWorldPos.y + 1.2,
             z: door.hingeWorldPos.z,
           };
+          const weld = this.doorWelds.get(door.id);
+          if (weld && weld.strength > 0) {
+            const adaptBreach = computeAdaptiveModifiers(this.adaptiveAi).weldBreachDamage;
+            let remaining = weld.strength;
+            let breached = false;
+            for (let b = 0; b < adaptBreach && !breached; b++) {
+              const slam = resolveDoorWeldSlam(remaining);
+              remaining = slam.remainingStrength;
+              breached = slam.breached;
+            }
+            weld.strength = remaining;
+            this.audio.playSafeBreach();
+            this.audio.playCreatureScreech(breachPos);
+            this.cameraTrauma = Math.max(this.cameraTrauma, 0.72);
+            if (!breached) {
+              // Dim broken weld bars & keep door locked shut!
+              for (let idxBar = remaining; idxBar < weld.barMats.length; idxBar++) {
+                const barMat = weld.barMats[idxBar];
+                if (barMat) barMat.emissiveIntensity = 0.08;
+              }
+              creature.doorBreachCooldown = 2.6;
+              this.setBanner(
+                adaptBreach > 1
+                  ? `ADAPTED BREACH: ${creature.name} smashed 2 weld bars on ${buildingName}! (${remaining} left)`
+                  : `WELD HOLDING: ${creature.name} slammed the ${buildingName} Door! (${remaining} hits left)`,
+              );
+              this.emitHud();
+              return;
+            }
+            this.clearDoorWeld(door.id);
+          }
+
+          // Substation Door Mag-Lock holds the first anomaly slam with an electromagnetic shock!
+          if (this.gridPowerMode === 'mag_locks' && this.magLockBoostedDoors.has(door.id)) {
+            this.magLockBoostedDoors.delete(door.id);
+            creature.doorBreachCooldown = 4.2;
+            this.audio.playGridRouteSwitch();
+            this.audio.playCreatureScreech(breachPos);
+            this.cameraTrauma = Math.max(this.cameraTrauma, 0.55);
+            this.setBanner(`MAG-LOCK HELD: ${buildingName} EM lock repelled ${creature.name} (capacitor discharged)!`);
+            this.emitHud();
+            return;
+          }
+
+          door.isOpen = true;
+          door.lampMat.color.setHex(0xef5348);
+          door.lampMat.emissive.setHex(0xd6281c);
           this.audio.playDoorToggle(true, breachPos);
           this.audio.playCreatureScreech(breachPos);
           this.cameraTrauma = Math.max(this.cameraTrauma, 0.55);
@@ -3395,6 +7017,7 @@ export class ChernobylEngine {
       (bot, doorId, shouldOpen, buildingName) => {
         const door = this.doors.find((d) => d.id === doorId);
         if (door && door.isOpen !== shouldOpen) {
+          if (shouldOpen && this.doorWelds.has(door.id)) return;
           door.isOpen = shouldOpen;
           door.lampMat.color.setHex(door.isOpen ? 0x52d68a : 0xe6a12e);
           door.lampMat.emissive.setHex(door.isOpen ? 0x32b86a : 0xd4831a);
@@ -3411,7 +7034,399 @@ export class ChernobylEngine {
           }
         }
       },
+      (() => {
+        const esc = computeEscalationState(
+          this.breakers.filter(Boolean).length,
+          this.surgeTimeLeft,
+          Boolean(this.holdout?.active),
+        );
+        const gridFxStep = computeGridPowerEffects(this.gridPowerMode, this.breakers.filter(Boolean).length);
+        return {
+          activeLures: this.activeLures.map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            x: l.x,
+            z: l.z,
+            radius: l.radius,
+          })),
+          escalationSpeedMult: esc.speedMult * (indoors ? 1.0 : gridFxStep.stalkerFloodlightSpeedMult),
+          escalationDetectMult: esc.detectMult * diffCfgStep.creatureDetectMult,
+          holdoutTarget: this.holdout?.active ? ESCAPE_MODE_INFO[this.escapeMode].position : null,
+          playerHiddenInLocker: Boolean(this.stealth.hidingLockerId),
+          playerNoiseLevel: this.stealth.noiseLevel,
+          stunnedCreatureIds: this.stunnedIdsScratch,
+        };
+      })(),
     );
+
+    // Periodic Acoustic "Mimic" Horror Variant — fake squadmate distress radio call from a prowling anomaly
+    this.mimicAlertTimer = Math.max(0, this.mimicAlertTimer - dt);
+    this.mimicCooldownSec -= dt;
+    if (this.mimicCooldownSec <= 0 && this.ai.creatures.length > 0) {
+      const candidate = this.ai.creatures.find((c) => {
+        const d = Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz);
+        return d >= 14 && d <= 48;
+      });
+      if (candidate) {
+        const dist = Math.hypot(candidate.vehicle.position.x - px, candidate.vehicle.position.z - pz);
+        const squadNames = this.ai.bots.filter((b) => b.status !== 'dead').map((b) => b.name);
+        const tx = buildMimicRadioTransmission(squadNames, dist, Math.floor(this.elapsedSec * 17));
+        this.mimicAlertTimer = 5.5;
+        this.mimicCooldownSec = 42 + Math.random() * 24;
+        this.audio.playMimicVoiceLure(tx.text, {
+          x: candidate.vehicle.position.x,
+          y: this.terrain3d.storage.getHeightAt(candidate.vehicle.position.x, candidate.vehicle.position.z) + 1.4,
+          z: candidate.vehicle.position.z,
+        });
+        this.callbacks.onMimicChat?.(tx.fakeSenderName, tx.text, tx.claimedDistanceMeters);
+        this.setBanner('ANOMALOUS SIGNAL DETECTED — Cross-check CRT-4 Radar before trusting voice comms!');
+      } else {
+        this.mimicCooldownSec = 10;
+      }
+    }
+
+    // ---- Step all 10 Peer-Inspired Survival Horror Systems ----
+    this.rig = stepOperatorRig(this.rig, dt);
+    this.gearWear = stepGearWear(this.gearWear, {
+      dt,
+      weather: this.weather,
+      blowoutActive: this.blowout.phase === 'active',
+      flashlightOn: this.flashlightOn,
+      gasMaskEquipped: this.gasMask.equipped,
+      hasReinforcedSeals: this.unlockedUpgrades.includes('gear_reinforced_seals'),
+    });
+
+    // Engineer Arc-Shock Tripwire mines proximity check against stalkers
+    for (let i = this.tripwireMines.length - 1; i >= 0; i--) {
+      const mine = this.tripwireMines[i];
+      mine.timeLeft -= dt;
+      let detonated = false;
+      for (const c of this.ai.creatures) {
+        if (Math.hypot(c.vehicle.position.x - mine.x, c.vehicle.position.z - mine.z) <= 2.3) {
+          this.creatureStunTimers.set(c.id, Math.max(this.creatureStunTimers.get(c.id) ?? 0, mine.stunSec));
+          this.audio.playBreakerSwitch();
+          this.audio.playCreatureScreech({
+            x: mine.x,
+            y: this.terrain3d.storage.getHeightAt(mine.x, mine.z) + 1.4,
+            z: mine.z,
+          });
+          this.setBanner(`ARC-SHOCK TRIPWIRE: ${c.name} electro-stunned for ${mine.stunSec.toFixed(1)}s!`);
+          detonated = true;
+          break;
+        }
+      }
+      if (detonated || mine.timeLeft <= 0) {
+        this.scene.remove(mine.group);
+        this.tripwireMines.splice(i, 1);
+      }
+    }
+
+    // Dormant "Sleeper" Nests evaluation (wakes on flashlight beam or >=55 dB noise)
+    let awakeSleepersCount = 0;
+    let nearAwakeSleeper = false;
+    const pFwdX = -Math.sin(this.yaw);
+    const pFwdZ = -Math.cos(this.yaw);
+    for (const s of this.sleeperNodes) {
+      if ((this.sleeperHp.get(s.id) ?? SLEEPER_NEST_MAX_HP) <= 0 || !s.group.visible) continue;
+      if (s.stunnedTimer > 0) s.stunnedTimer = Math.max(0, s.stunnedTimer - dt);
+      if (s.attackCooldown > 0) s.attackCooldown = Math.max(0, s.attackCooldown - dt);
+      const dx = s.x - px;
+      const dz = s.z - pz;
+      const dist = Math.hypot(dx, dz);
+      const dot = dist > 0.01 ? (dx * pFwdX + dz * pFwdZ) / dist : 1;
+
+      if (!s.awake && s.stunnedTimer <= 0 && !isHiding) {
+        const wake = evaluateSleeperWake({
+          distMeters: dist,
+          noiseLevel: this.stealth.noiseLevel,
+          flashlightOn: this.flashlightOn && !this.detectorActive,
+          facingAlignmentDot: dot,
+          alreadyAwake: false,
+        });
+        if (wake.shouldWake) {
+          s.awake = true;
+          this.sleepersSummary = {
+            ...this.sleepersSummary,
+            wokenThisRun: this.sleepersSummary.wokenThisRun + 1,
+          };
+          s.coreMat.color.setHex(0xef4444);
+          s.coreMat.emissive.setHex(0xef4444);
+          s.coreMat.emissiveIntensity = 2.6;
+          s.ringMat.color.setHex(0xef4444);
+          s.ringMat.opacity = 0.62;
+          this.audio.playCreatureScreech({
+            x: s.x,
+            y: this.terrain3d.storage.getHeightAt(s.x, s.z) + 1.1,
+            z: s.z,
+          });
+          this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 72);
+          this.setBanner(`SLEEPER AWAKENED (${wake.reason?.toUpperCase()}): ${s.label} screeching & pulsing psy-waves!`);
+        }
+      }
+
+      if (s.awake) {
+        awakeSleepersCount += 1;
+        s.group.rotation.y += dt * (s.stunnedTimer > 0 ? 0.3 : 3.2);
+        s.coreMat.emissiveIntensity = 1.6 + Math.sin(this.elapsedSec * 14) * 0.9;
+        if (dist <= 11 && s.stunnedTimer <= 0) {
+          nearAwakeSleeper = true;
+          if (dist <= 2.4 && s.attackCooldown <= 0 && !isHiding) {
+            s.attackCooldown = 3.2;
+            const res = resolveCreatureStrike(this.vitals, 22);
+            this.vitals = res.vitals;
+            this.cameraTrauma = Math.max(this.cameraTrauma, 0.72);
+            this.audio.playPlayerHurt();
+            this.setBanner(`${s.label} lashed out! (${Math.round(this.vitals.health)} HP)`);
+            if (res.outcome === 'killed') {
+              this.causeOfDeath = `Slain by ${s.label}`;
+              this.startEndingCutscene(resolveGameOverEndingKind('creature'));
+              return;
+            }
+          }
+        }
+      } else {
+        s.coreMat.emissiveIntensity = 0.45 + Math.sin(this.elapsedSec * 2.4 + s.x) * 0.25;
+      }
+    }
+    this.sleepersSummary = {
+      ...this.sleepersSummary,
+      awake: awakeSleepersCount,
+    };
+
+    // Synchronized Bio-Scan Security Vaults (stand inside glowing ring; faster with squadmate)
+    let anyScanningBio = false;
+    this.bioScans = this.bioScans.map((vault) => {
+      const spec = BIOSCAN_VAULT_SPECS.find((b) => b.id === vault.id);
+      const radius = spec?.radius ?? 2.5;
+      const playerIn = !isHiding && Math.hypot(px - vault.x, pz - vault.z) <= radius;
+      const squadIn =
+        this.ai.bots.some(
+          (b) => b.status === 'alive' && Math.hypot(b.vehicle.position.x - vault.x, b.vehicle.position.z - vault.z) <= radius + 1.5,
+        ) ||
+        Array.from(this.remoteVisuals.values()).some(
+          (r) => r.data.status === 'alive' && Math.hypot(r.data.x - vault.x, r.data.z - vault.z) <= radius + 1.5,
+        );
+      const step = stepBioScanVault(vault, playerIn, squadIn, dt);
+      if (step.next.scanningNow) {
+        anyScanningBio = true;
+        this.recentImpulseNoise = Math.max(this.recentImpulseNoise, 48);
+      }
+      const node = this.bioScanNodes.find((n) => n.id === vault.id);
+      if (node) {
+        if (step.next.completed) {
+          node.ringMat.color.setHex(0x4ade80);
+          node.ringMat.opacity = 0.25;
+          node.beamMat.opacity = 0.02;
+        } else if (step.next.scanningNow) {
+          node.ringMat.color.setHex(0xfacc15);
+          node.ringMat.opacity = 0.85;
+          node.beamMat.color.setHex(0xfacc15);
+          node.beamMat.opacity = 0.24;
+        } else {
+          node.ringMat.color.setHex(0x38bdf8);
+          node.ringMat.opacity = 0.55;
+          node.beamMat.color.setHex(0x38bdf8);
+          node.beamMat.opacity = 0.08;
+        }
+      }
+      if (step.justCompleted) {
+        this.inventory.circuit_board = (this.inventory.circuit_board ?? 0) + 2;
+        this.inventory.fuel_cell = (this.inventory.fuel_cell ?? 0) + 2;
+        this.psy = { ...this.psy, psyBlockPills: this.psy.psyBlockPills + 1 };
+        this.contrabandCount += 1;
+        this.audio.playSafeBreach();
+        this.audio.playCraft();
+        this.setBanner(
+          `BIO-SCAN COMPLETE (${vault.label}): +2 Circuits, +2 Fuel Cells, +1 Psy-Block & +1 Contraband Core!`,
+        );
+      }
+      return step.next;
+    });
+    if (anyScanningBio) {
+      this.bioScanPulseAcc += dt;
+      if (this.bioScanPulseAcc >= 0.75) {
+        this.bioScanPulseAcc = 0;
+        const activeV = this.bioScans.find((v) => v.scanningNow);
+        this.audio.playBioScanPulse(activeV ? activeV.progressSec / Math.max(1, activeV.requiredSec) : 0.5);
+      }
+    }
+
+    // Adaptive Stalker Learning AI: Locker Sweep check when player overuses lockers
+    if (this.lockerRipCooldownSec > 0) this.lockerRipCooldownSec = Math.max(0, this.lockerRipCooldownSec - dt);
+    const adaptStepMods = computeAdaptiveModifiers(this.adaptiveAi);
+    if (isHiding && adaptStepMods.checksLockers && this.lockerRipCooldownSec <= 0) {
+      const rippingCreature = this.ai.creatures.find(
+        (c) => Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz) <= adaptStepMods.lockerRipThresholdMeters,
+      );
+      if (rippingCreature) {
+        this.lockerRipCooldownSec = 14;
+        const locker = HIDING_LOCKERS.find((l) => l.id === this.stealth.hidingLockerId);
+        this.stealth = { ...this.stealth, hidingLockerId: null, holdingBreath: false };
+        if (locker) {
+          const gyL = this.terrain3d.storage.getHeightAt(locker.exitX, locker.exitZ);
+          this.physics.teleportPlayer(locker.exitX, gyL + 0.56, locker.exitZ);
+        }
+        const hit = resolveCreatureStrike(this.vitals, 26);
+        this.vitals = hit.vitals;
+        this.cameraTrauma = 1.0;
+        this.audio.playDoorToggle(true);
+        this.audio.playCreatureScreech();
+        this.setBanner(`ADAPTIVE STALKER: ${rippingCreature.name} learned your hiding habit and ripped the locker open!`);
+        if (hit.outcome === 'killed') {
+          this.causeOfDeath = `Pulled from locker by ${rippingCreature.name}`;
+          this.startEndingCutscene(resolveGameOverEndingKind('creature'));
+          return;
+        }
+      }
+    }
+
+    // Psy-Emission Sanity & 3D Phantom Stalker Hallucinations
+    this.psy = stepPsySanity(this.psy, {
+      dt,
+      blowoutActive: this.blowout.phase === 'active',
+      blowoutSheltered: isShelteredFromBlowout,
+      mimicAlertActive: this.mimicAlertTimer > 0,
+      deepReactorZone: nearHotspot,
+      nearAwakeSleeper,
+      indoorLitSafe: indoors && this.breakers.some(Boolean),
+      creatureDist: aiRes.stalkerDist,
+    });
+    if (this.phantomNode) {
+      if (this.phantomNode.active) {
+        this.phantomNode.lifeSec -= dt;
+        const pdx = px - this.phantomNode.x;
+        const pdz = pz - this.phantomNode.z;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist > 1.8) {
+          this.phantomNode.x += (pdx / pDist) * 3.8 * dt;
+          this.phantomNode.z += (pdz / pDist) * 3.8 * dt;
+        }
+        const pyPh = this.terrain3d.storage.getHeightAt(this.phantomNode.x, this.phantomNode.z);
+        this.phantomNode.group.position.set(this.phantomNode.x, pyPh, this.phantomNode.z);
+        this.phantomNode.group.rotation.y = Math.atan2(pdx, pdz);
+
+        // Shine direct flashlight beam at the Phantom to dissolve it cleanly!
+        const toPhDot = pDist > 0.01 ? ((-pdx) * pFwdX + (-pdz) * pFwdZ) / pDist : 1;
+        const hitByLight = this.flashlightOn && !this.detectorActive && pDist < 16 && toPhDot > 0.85;
+        if (hitByLight || pDist < 1.9 || this.phantomNode.lifeSec <= 0 || this.psy.stability >= 55) {
+          this.phantomNode.active = false;
+          this.phantomNode.group.visible = false;
+          this.phantomNode.respawnCooldown = 14;
+          this.audio.playPhantomVanish();
+          if (hitByLight) {
+            this.setBanner('Psy-Phantom dissolved under flashlight beam!');
+          } else if (pDist < 1.9) {
+            this.cameraTrauma = Math.max(this.cameraTrauma, 0.55);
+            this.setBanner('Psy-Hallucination rushed past — take Psy-Block [6]!');
+          }
+        }
+        this.psy = {
+          ...this.psy,
+          activePhantomDist: this.phantomNode.active ? Math.round(pDist) : null,
+        };
+      } else {
+        this.phantomNode.respawnCooldown = Math.max(0, this.phantomNode.respawnCooldown - dt);
+        if (this.psy.stability < 45 && this.phantomNode.respawnCooldown <= 0 && !isHiding) {
+          const spawnAng = this.yaw + (Math.random() - 0.5) * 1.1;
+          this.phantomNode.x = px - Math.sin(spawnAng) * 14;
+          this.phantomNode.z = pz - Math.cos(spawnAng) * 14;
+          this.phantomNode.lifeSec = 8.5;
+          this.phantomNode.active = true;
+          this.phantomNode.group.visible = true;
+          this.audio.playPhantomVanish();
+        }
+        if (this.psy.activePhantomDist !== null) {
+          this.psy = { ...this.psy, activePhantomDist: null };
+        }
+      }
+    }
+
+    // Tiered Anomaly & Artifact Detector (Echo -> Veles) + Artifact Decloaking
+    const detectorTargets: Array<{ id: string; kind: 'artifact' | 'sleeper' | 'contraband' | 'hazard'; x: number; z: number }> = [];
+    for (const an of this.artifactNodes) {
+      if (an.taken) continue;
+      const spec = ZONE_ARTIFACTS[an.id];
+      detectorTargets.push({ id: `art_${an.id}`, kind: 'artifact', x: spec.spawnPos.x, z: spec.spawnPos.z });
+      const ad = Math.hypot(spec.spawnPos.x - px, spec.spawnPos.z - pz);
+      const decloaked = (this.detectorActive && ad <= ARTIFACT_DECLOAK_RANGE_METERS) || ad <= 4.2 || (this.operatorClass === 'scout' && this.rig.activeEffectSec > 0);
+      const ringMat = an.ring.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = decloaked ? 0.88 : 0.2;
+      an.core.scale.setScalar(decloaked ? 1.15 : 0.65);
+    }
+    for (const s of this.sleeperNodes) {
+      detectorTargets.push({ id: s.id, kind: 'sleeper', x: s.x, z: s.z });
+    }
+    for (const cn of this.contrabandNodes) {
+      if (!cn.taken) detectorTargets.push({ id: cn.id, kind: 'contraband', x: cn.x, z: cn.z });
+    }
+    for (const hn of this.hazardNodes) {
+      if (hn.runtime.dischargedTimer <= 0) {
+        detectorTargets.push({ id: hn.runtime.id, kind: 'hazard', x: hn.runtime.x, z: hn.runtime.z });
+      }
+    }
+    this.detectorState = computeDetectorReading(px, pz, this.yaw, this.detectorActive, this.detectorTier, detectorTargets);
+    if (this.detectorActive && this.detectorState.signalStrength > 0.1) {
+      this.detectorBeepAcc += dt;
+      const interval = Math.max(0.18, 1.05 - this.detectorState.signalStrength * 0.85);
+      if (this.detectorBeepAcc >= interval) {
+        this.detectorBeepAcc = 0;
+        this.audio.playDetectorPing(this.detectorState.signalStrength, this.detectorTier === 'veles');
+      }
+    }
+
+    // Update CCTV Camera Feeds cooldowns & live sector anomaly counts
+    for (const [cid, rem] of this.cctvFloodlightCooldowns.entries()) {
+      if (rem <= dt) this.cctvFloodlightCooldowns.delete(cid);
+      else this.cctvFloodlightCooldowns.set(cid, rem - dt);
+    }
+    for (const [cid, rem] of this.cctvMagLockCooldowns.entries()) {
+      if (rem <= dt) this.cctvMagLockCooldowns.delete(cid);
+      else this.cctvMagLockCooldowns.set(cid, rem - dt);
+    }
+    this.cctvFeeds = CCTV_CAMERAS.map((cam) => {
+      let anomalies = 0;
+      let nearestPos: { x: number; z: number } | null = null;
+      let bestDist = Infinity;
+      for (const c of this.ai.creatures) {
+        if (c.dead) continue;
+        const d = Math.hypot(c.vehicle.position.x - cam.lookX, c.vehicle.position.z - cam.lookZ);
+        if (d <= cam.coverageRadius) {
+          anomalies += 1;
+          if (d < bestDist) {
+            bestDist = d;
+            nearestPos = { x: Math.round(c.vehicle.position.x), z: Math.round(c.vehicle.position.z) };
+          }
+        }
+      }
+      let sleepers = 0;
+      for (const s of this.sleeperNodes) {
+        if ((this.sleeperHp.get(s.id) ?? SLEEPER_NEST_MAX_HP) <= 0 || !s.group.visible) continue;
+        if (Math.hypot(s.x - cam.lookX, s.z - cam.lookZ) <= cam.coverageRadius) sleepers += 1;
+      }
+      return {
+        id: cam.id,
+        label: cam.label,
+        sector: cam.sector,
+        x: cam.x,
+        z: cam.z,
+        anomaliesInRange: anomalies,
+        nearestAnomalyPos: nearestPos,
+        sleepersInRange: sleepers,
+        floodlightPulseCooldownSec: Math.ceil(this.cctvFloodlightCooldowns.get(cam.id) ?? 0),
+        magLockCooldownSec: Math.ceil(this.cctvMagLockCooldowns.get(cam.id) ?? 0),
+      };
+    });
+
+    // Live Side Contracts evaluation
+    this.contracts = evaluateSideContracts(this.contracts, {
+      lockerHides: this.blackBox.lockerHides,
+      contrabandCount: this.contrabandCount,
+      bioScansCompleted: this.bioScans.filter((b) => b.completed).length,
+      psyStability: this.psy.stability,
+      sleepersWoken: this.sleepersSummary.wokenThisRun,
+      ownedArtifactsCount: this.ownedArtifacts.length,
+      victory: false,
+    });
 
     // Enforce unbreakable rigid wall + closed-door collision on every AI Squad Bot (prevents walking through walls or doors!)
     for (const bot of this.ai.bots) {
@@ -3459,11 +7474,92 @@ export class ChernobylEngine {
       }
     }
 
+    // Step firearms timers, reload completion, locker door swings, tracer fade, and 3D FPS gun viewmodel
+    const arsenalStep = stepArsenalTimers(this.arsenal, dt);
+    this.arsenal = arsenalStep.nextArsenal;
+    if (arsenalStep.reloadCompleted && this.arsenal.equippedId) {
+      const sp = FIREARM_SPECS[this.arsenal.equippedId];
+      const sl = this.arsenal.slots[this.arsenal.equippedId];
+      this.setBanner(`${sp.name} reloaded (${sl?.magAmmo ?? 0}/${sl?.reserveAmmo ?? 0}).`);
+    }
+
+    for (const ln of this.lockerNodes) {
+      if (ln.doorOpenTimer > 0) {
+        ln.doorOpenTimer = Math.max(0, ln.doorOpenTimer - dt);
+      }
+      const targetAngle = ln.doorOpenTimer > 0 ? -1.45 : 0;
+      ln.doorPivot.rotation.y = THREE.MathUtils.damp(ln.doorPivot.rotation.y, targetAngle, 7.5, dt);
+    }
+
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i];
+      tr.life -= dt;
+      if (tr.life <= 0) {
+        this.scene.remove(tr.line);
+        tr.line.geometry.dispose();
+        tr.mat.dispose();
+        this.tracers.splice(i, 1);
+      } else {
+        tr.mat.opacity = Math.max(0, (tr.life / tr.maxLife) * 0.92);
+      }
+    }
+
+    this.weaponRecoil = THREE.MathUtils.damp(this.weaponRecoil, 0, 14, dt);
+    this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+
+    if (this.weaponRig) {
+      const showGun =
+        this.phase === 'playing' &&
+        this.cameraMode === 'first_person' &&
+        !this.stealth.hidingLockerId &&
+        this.arsenal.equippedId !== null;
+      this.weaponRig.root.visible = showGun;
+      if (showGun && this.arsenal.equippedId) {
+        // Hide bare flashlight arm when wielding a 3D firearm so they never overlap
+        this.fpArm.group.visible = false;
+        for (const id of Object.keys(this.weaponRig.models) as Array<keyof typeof this.weaponRig.models>) {
+          const active = id === this.arsenal.equippedId;
+          this.weaponRig.models[id].visible = active;
+          if (active && this.weaponRig.models[id].userData.muzzleLocal) {
+            this.weaponRig.muzzleAnchor.position.copy(this.weaponRig.models[id].userData.muzzleLocal);
+          }
+        }
+        const walkBob = horizontalSpeed > 0.25 ? Math.sin(this.elapsedSec * 9.5) * 0.009 : Math.sin(this.elapsedSec * 1.8) * 0.0025;
+        const reloadDip = this.arsenal.reloading ? Math.sin(Math.min(1, this.arsenal.reloadElapsedSec * 2.2) * Math.PI) * 0.14 : 0;
+        this.weaponRig.root.position.set(
+          0.22 + walkBob * 0.55,
+          -0.22 + Math.abs(walkBob) * 0.4 - reloadDip,
+          -0.43 + this.weaponRecoil * 0.085,
+        );
+        this.weaponRig.root.rotation.set(
+          this.weaponRecoil * 0.24 - reloadDip * 2.2,
+          0,
+          -reloadDip * 1.1,
+        );
+        const flashOn = this.muzzleFlashTimer > 0;
+        this.weaponRig.muzzleFlashMesh.visible = flashOn;
+        if (flashOn) {
+          this.weaponRig.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2;
+        }
+        this.weaponRig.muzzleLight.intensity = flashOn ? 8.5 : 0;
+      } else {
+        this.weaponRig.muzzleFlashMesh.visible = false;
+        this.weaponRig.muzzleLight.intensity = 0;
+      }
+    }
+
     // Sync all 4 Anomaly Creature real 3D GLB/GLTF skeletal AnimationMixers onto Terrain3D heightmap
     for (const c of this.ai.creatures) {
       const vis = this.creatureVisuals.get(c.id);
       if (!vis) continue;
       const cy = this.terrain3d.storage.getHeightAt(c.vehicle.position.x, c.vehicle.position.z);
+      if (c.dead) {
+        // Smoothly collapse killed mutant corpse flat onto the Chernobyl asphalt
+        vis.group.position.set(c.vehicle.position.x, cy + 0.22, c.vehicle.position.z);
+        vis.group.rotation.x = THREE.MathUtils.damp(vis.group.rotation.x, Math.PI * 0.48, 6.5, dt);
+        vis.group.rotation.z = THREE.MathUtils.damp(vis.group.rotation.z, 0.22, 6.5, dt);
+        continue;
+      }
       vis.group.position.set(c.vehicle.position.x, cy, c.vehicle.position.z);
       if (c.searchPhase === 'scanning_last_seen') {
         const baseLookYaw = Math.atan2(c.targetX - c.vehicle.position.x, c.targetZ - c.vehicle.position.z);
@@ -3593,14 +7689,53 @@ export class ChernobylEngine {
 
     // Update atmospheric sky dome, volumetric light cones, lightning & GPU filmic post-processing
     const powerRestored = this.breakers.every(Boolean);
-    const lightningFlash = this.atmosphere.update(dt, this.elapsedSec, this.weather, this.camera.position, powerRestored);
+    const lightningFlash = this.atmosphere.update(
+      dt,
+      this.elapsedSec,
+      this.weather,
+      this.camera.position,
+      powerRestored,
+      this.blowout.intensity,
+    );
     if (lightningFlash > 0.55 && this.lastThunderFlash <= 0.55) {
-      this.audio.playThunder(0.65);
+      this.audio.playThunder(this.blowout.intensity > 0.15 ? 0.85 : 0.65);
+      if (this.blowout.intensity > 0.25) {
+        this.cameraTrauma = Math.max(this.cameraTrauma, 0.22);
+      }
     }
     this.lastThunderFlash = lightningFlash;
-    this.rimLight.intensity = 0.52 + lightningFlash * 2.4;
+    this.rimLight.intensity = 0.52 + lightningFlash * 2.6 + this.blowout.intensity * 1.6;
 
-    const tension01 = aiRes.stalkerDist < 28 ? 1 - aiRes.stalkerDist / 28 : 0;
+    // Crimson sky/fog shift during Chernobyl Blowout storm
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      const baseHex = WEATHER_CONFIGS[this.weather].skyColorHex;
+      this.blowoutFogColor.setHex(baseHex);
+      if (this.blowout.intensity > 0.01) {
+        this.blowoutFogColor.lerp(this.blowoutCrimsonColor, this.blowout.intensity * 0.78);
+      }
+      this.scene.fog.color.copy(this.blowoutFogColor);
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.copy(this.blowoutFogColor);
+      }
+    }
+
+    // Black Box tactical telemetry path sampling + close-call recording
+    this.blackBox = appendBlackBoxPoint(this.blackBox, px, pz, this.elapsedSec);
+    if (aiRes.stalkerDist < 6.5 && this.elapsedSec - this.lastCloseCallSec >= 15) {
+      this.lastCloseCallSec = this.elapsedSec;
+      this.blackBox = {
+        ...this.blackBox,
+        events: [
+          ...this.blackBox.events,
+          { t: Math.round(this.elapsedSec), x: Math.round(px), z: Math.round(pz), kind: 'close_call', label: 'Close Call' },
+        ],
+      };
+    }
+
+    const tension01 = Math.max(
+      aiRes.stalkerDist < 28 ? 1 - aiRes.stalkerDist / 28 : 0,
+      this.blowout.intensity * 0.85,
+    );
     const radPct = Math.min(1, this.vitals.radiationSickness / 100);
     this.postPipeline?.update(this.elapsedSec, tension01, radPct);
 
@@ -3609,6 +7744,7 @@ export class ChernobylEngine {
     let nearestCreaturePos: { x: number; y: number; z: number } | undefined;
     let bestCreatureDist = Infinity;
     for (const c of this.ai.creatures) {
+      if (c.dead) continue;
       const d = Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz);
       if (d < bestCreatureDist) {
         bestCreatureDist = d;
@@ -3620,7 +7756,7 @@ export class ChernobylEngine {
       }
     }
     const geigerCpm = Math.round(
-      (45 + this.vitals.radiationSickness * 4.5 + (nearHotspot ? 240 : 0)) *
+      (45 + this.vitals.radiationSickness * 4.5 + (nearHotspot ? 240 : 0) + hazardContact.geigerBoost) *
         weatherCfg.radiationDrainMultiplier,
     );
     this.audio.updateAmbience(dt, this.weather, geigerCpm, aiRes.stalkerDist, {
@@ -3762,6 +7898,173 @@ export class ChernobylEngine {
       })),
     ];
 
+    const repairedCount = this.breakers.filter(Boolean).length;
+    const escState = computeEscalationState(repairedCount, this.surgeTimeLeft, Boolean(this.holdout?.active));
+
+    // Build live CRT Tactical Radar blips (breakers, workshop, active escape vehicle, squad, lures, nearby anomalies)
+    const radarBlips: RadarBlipSnapshot[] = [];
+    this.breakerPositions.forEach((bp, i) => {
+      radarBlips.push({
+        id: `brk_${i}`,
+        kind: this.breakers[i] ? 'breaker_on' : 'breaker_off',
+        x: bp.x,
+        z: bp.z,
+        label: `B${i + 1}`,
+      });
+    });
+    radarBlips.push({
+      id: 'workshop',
+      kind: 'workshop',
+      x: CRAFTING_WORKSHOP_LOCATION.x,
+      z: CRAFTING_WORKSHOP_LOCATION.z,
+      label: 'W',
+    });
+    const escPos = ESCAPE_MODE_INFO[this.escapeMode].position;
+    radarBlips.push({
+      id: 'escape',
+      kind: 'escape',
+      x: escPos.x,
+      z: escPos.z,
+      label: 'E',
+    });
+    for (const bot of this.ai?.bots ?? []) {
+      if (bot.status === 'dead') continue;
+      radarBlips.push({
+        id: bot.id,
+        kind: bot.status === 'injured' ? 'squad_injured' : 'squad',
+        x: bot.vehicle.position.x,
+        z: bot.vehicle.position.z,
+      });
+    }
+    for (const r of this.remoteVisuals.values()) {
+      if (r.data.status === 'dead') continue;
+      radarBlips.push({
+        id: r.data.id,
+        kind: r.data.status === 'injured' ? 'squad_injured' : 'squad',
+        x: r.data.x,
+        z: r.data.z,
+      });
+    }
+    for (const lure of this.activeLures) {
+      radarBlips.push({
+        id: lure.id,
+        kind: lure.kind,
+        x: lure.x,
+        z: lure.z,
+      });
+    }
+    for (const ping of this.activePings) {
+      radarBlips.push({
+        id: ping.id,
+        kind: 'ping',
+        x: ping.x,
+        z: ping.z,
+        label: ping.label.slice(0, 10),
+      });
+    }
+    for (const an of this.artifactNodes) {
+      if (an.taken) continue;
+      const spec = ZONE_ARTIFACTS[an.id];
+      radarBlips.push({
+        id: `art_${an.id}`,
+        kind: 'artifact',
+        x: spec.spawnPos.x,
+        z: spec.spawnPos.z,
+        label: spec.shortLabel,
+      });
+    }
+    if (this.supplyDropNode && !this.supplyDropNode.looted) {
+      radarBlips.push({
+        id: 'mi8_supply_drop',
+        kind: 'supply_drop',
+        x: this.supplyDropNode.x,
+        z: this.supplyDropNode.z,
+        label: 'DROP',
+      });
+    }
+    const radarMaxRange = OPERATOR_CLASSES[this.operatorClass]?.radarRange ?? 72;
+    for (const hn of this.hazardNodes) {
+      const hd = Math.hypot(hn.runtime.x - px, hn.runtime.z - pz);
+      if (hd <= radarMaxRange * 0.72 || hn.revealedSec > 0) {
+        radarBlips.push({
+          id: hn.runtime.id,
+          kind: 'hazard',
+          x: hn.runtime.x,
+          z: hn.runtime.z,
+          label: hn.runtime.kind === 'electro' ? '⚡' : '◎',
+          intensity: hn.runtime.dischargedTimer > 0 ? 0.25 : 0.9,
+        });
+      }
+    }
+    if (this.stealth.noiseLevel >= 40) {
+      radarBlips.push({
+        id: 'player_noise_ripple',
+        kind: 'noise',
+        x: px,
+        z: pz,
+        intensity: this.stealth.noiseLevel / 100,
+      });
+    }
+    const thermalScanActive = this.operatorClass === 'scout' && this.rig.activeEffectSec > 0;
+    for (const s of this.sleeperNodes) {
+      const sd = Math.hypot(s.x - px, s.z - pz);
+      if (thermalScanActive || s.awake || sd <= (this.detectorTier === 'veles' && this.detectorActive ? 42 : 18)) {
+        radarBlips.push({
+          id: s.id,
+          kind: 'sleeper',
+          x: s.x,
+          z: s.z,
+          label: s.awake ? '!' : 'Z',
+          intensity: s.awake ? 1 : 0.45,
+        });
+      }
+    }
+    for (const v of this.bioScans) {
+      if (!v.completed) {
+        radarBlips.push({
+          id: v.id,
+          kind: 'bioscan',
+          x: v.x,
+          z: v.z,
+          label: 'BIO',
+        });
+      }
+    }
+    for (const cn of this.contrabandNodes) {
+      if (!cn.taken && (thermalScanActive || this.detectorActive || Math.hypot(cn.x - px, cn.z - pz) <= 22)) {
+        radarBlips.push({
+          id: cn.id,
+          kind: 'contraband',
+          x: cn.x,
+          z: cn.z,
+          label: 'CR',
+        });
+      }
+    }
+    for (const mine of this.tripwireMines) {
+      radarBlips.push({
+        id: mine.id,
+        kind: 'tripwire',
+        x: mine.x,
+        z: mine.z,
+        label: 'ARC',
+      });
+    }
+    for (const c of this.ai?.creatures ?? []) {
+      if (c.dead) continue;
+      const cd = Math.hypot(c.vehicle.position.x - px, c.vehicle.position.z - pz);
+      const detectR = thermalScanActive ? 160 : Math.min(radarMaxRange, 56);
+      if (cd <= detectR) {
+        radarBlips.push({
+          id: c.id,
+          kind: 'anomaly',
+          x: c.vehicle.position.x,
+          z: c.vehicle.position.z,
+          intensity: Math.max(0.25, 1 - cd / detectR),
+        });
+      }
+    }
+
     this.callbacks.onHudUpdate({
       phase: this.phase,
       playMode: this.playMode,
@@ -3799,6 +8102,93 @@ export class ChernobylEngine {
       nearCraftingWorkshop: isWithinCraftingWorkshop(px, pz),
       workshopDistanceMeters: Math.round(
         Math.hypot(CRAFTING_WORKSHOP_LOCATION.x - px, CRAFTING_WORKSHOP_LOCATION.z - pz),
+      ),
+      difficulty: this.runConfig.difficulty,
+      mutators: [...this.runConfig.mutators],
+      dailyDate: this.runConfig.dailyDate,
+      operatorClass: this.operatorClass,
+      gasMask: { ...this.gasMask },
+      stealth: { ...this.stealth },
+      activeMinigame: this.activeMinigame,
+      boltCooldownSec: this.boltCooldownSec,
+      tactical: { ...this.tactical },
+      escalationPhase: escState.phase,
+      escalationLabel: escState.label,
+      surgeTimeLeft: this.surgeTimeLeft,
+      holdout: this.holdout ? { ...this.holdout } : null,
+      radar: {
+        playerX: px,
+        playerZ: pz,
+        playerYaw: this.yaw,
+        maxRange: radarMaxRange,
+        blips: radarBlips,
+      },
+      loreFoundInRun: this.loreFoundInRun,
+      gamepadConnected: this.gamepadConnected,
+      blowout: { ...this.blowout },
+      dynamoCooldownSec: this.dynamoCooldownSec,
+      activePings: [...this.activePings],
+      blackBox: {
+        ...this.blackBox,
+        path: this.blackBox.path,
+        events: this.blackBox.events,
+      },
+      indoorLightsPowered: repairedCount,
+      paBroadcast: this.paBroadcast && Date.now() < this.paBroadcast.expiresAt ? { ...this.paBroadcast } : null,
+      nearestShelter: (() => {
+        if ((this.blowout.phase !== 'warning' && this.blowout.phase !== 'active') || this.blowout.sheltered) {
+          return null;
+        }
+        let bestDoor = this.doors[0];
+        let bestD = Infinity;
+        for (const d of this.doors) {
+          const dist = Math.hypot(d.outsideApproachPos.x - px, d.outsideApproachPos.z - pz);
+          if (dist < bestD) {
+            bestD = dist;
+            bestDoor = d;
+          }
+        }
+        if (!bestDoor) return null;
+        return {
+          label: bestDoor.buildingName,
+          distanceMeters: Math.round(bestD),
+          bearing: getCompassBearing(px, pz, bestDoor.outsideApproachPos.x, bestDoor.outsideApproachPos.z),
+        };
+      })(),
+      ownedArtifacts: [...this.ownedArtifacts],
+      equippedArtifacts: [...this.equippedArtifacts],
+      gridPowerMode: this.gridPowerMode,
+      radio: {
+        ...this.radio,
+        interceptedSafeCodes: [...this.radio.interceptedSafeCodes],
+        supplyDropPos: this.radio.supplyDropPos ? { ...this.radio.supplyDropPos } : null,
+      },
+      bandage: { ...this.bandage },
+      mimicAlertActive: this.mimicAlertTimer > 0,
+      adaptiveAi: { ...this.adaptiveAi },
+      psy: { ...this.psy },
+      rig: { ...this.rig },
+      detector: {
+        ...this.detectorState,
+        targets: [...this.detectorState.targets],
+      },
+      encumbrance: { ...this.encumbrance },
+      bioScans: this.bioScans.map((v) => ({ ...v })),
+      sleepers: { ...this.sleepersSummary },
+      layoutVariant: this.layoutVariant,
+      contracts: this.contracts.map((c) => ({ ...c })),
+      gearWear: { ...this.gearWear },
+      cctvFeeds: this.cctvFeeds.map((f) => ({
+        ...f,
+        nearestAnomalyPos: f.nearestAnomalyPos ? { ...f.nearestAnomalyPos } : null,
+      })),
+      nearSecurityDesk:
+        Math.hypot(px - CCTV_SECURITY_DESK_POS.x, pz - CCTV_SECURITY_DESK_POS.z) <=
+        CCTV_SECURITY_DESK_POS.interactRadius,
+      weapons: buildWeaponsHudSnapshot(
+        this.arsenal,
+        (this.ai?.creatures ?? []).filter((c) => !c.dead).length,
+        (this.ai?.creatures ?? []).length || 4,
       ),
     });
   }

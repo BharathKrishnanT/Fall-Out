@@ -13,6 +13,7 @@ import {
   type CharacterPsychState,
   type InCharacterProfile,
 } from '../characterPsychology';
+import { MUTANT_MAX_HP } from '../firearms';
 
 // Patch Three.js prototypes once with gk-johnson/three-mesh-bvh accelerated BVH raycasting
 let bvhPatched = false;
@@ -883,6 +884,31 @@ export class FacilityPhysicsWorld {
     );
   }
 
+  public teleportPlayer(x: number, y: number, z: number) {
+    this.playerBody.position.x = x;
+    this.playerBody.position.y = y;
+    this.playerBody.position.z = z;
+    if (this.jolt && this.bodyInterface && this.playerBodyId && this.scratchPos && this.scratchVel) {
+      this.scratchPos.Set(x, y, z);
+      this.bodyInterface.SetPosition(this.playerBodyId, this.scratchPos, this.jolt.EActivation_Activate);
+      this.scratchVel.Set(0, 0, 0);
+      this.bodyInterface.SetLinearVelocity(this.playerBodyId, this.scratchVel);
+    }
+  }
+
+  public teleportCreature(id: string, x: number, z: number) {
+    const found = this.creatures.get(id);
+    if (!found) return;
+    found.x = x;
+    found.z = z;
+    if (this.jolt && this.bodyInterface && found.bodyId && this.scratchPos && this.scratchVel) {
+      this.scratchPos.Set(x, -12, z);
+      this.bodyInterface.SetPosition(found.bodyId, this.scratchPos, this.jolt.EActivation_DontActivate);
+      this.scratchVel.Set(0, 0, 0);
+      this.bodyInterface.SetLinearVelocity(found.bodyId, this.scratchVel);
+    }
+  }
+
   public step(
     dt: number,
     moveVx: number,
@@ -1340,6 +1366,12 @@ export interface CreatureAgent {
   moveToLastSeenTimer: number;
   /** Oscillating head/body scan offset (radians) while searching last-seen position */
   scanYawOffset: number;
+  /** Live mutant health points (0 = permanently killed this run) */
+  hp: number;
+  maxHp: number;
+  dead: boolean;
+  /** Brief hit-stagger flinch timer from high-caliber gunfire */
+  staggerTimer: number;
 }
 
 /**
@@ -1485,6 +1517,10 @@ export class SectorAiDirector {
         searchTimer: 0,
         moveToLastSeenTimer: 0,
         scanYawOffset: 0,
+        hp: MUTANT_MAX_HP[c.archetype] ?? 150,
+        maxHp: MUTANT_MAX_HP[c.archetype] ?? 150,
+        dead: false,
+        staggerTimer: 0,
       });
     }
 
@@ -1544,6 +1580,26 @@ export class SectorAiDirector {
         });
       }
     }
+  }
+
+  private activePingTarget: {
+    x: number;
+    z: number;
+    kind: 'danger' | 'objective' | 'regroup' | 'breach';
+    label: string;
+    expiresAt: number;
+  } | null = null;
+
+  public setTacticalPingTarget(
+    ping: {
+      x: number;
+      z: number;
+      kind: 'danger' | 'objective' | 'regroup' | 'breach';
+      label: string;
+      expiresAt: number;
+    } | null,
+  ) {
+    this.activePingTarget = ping;
   }
 
   public setBotDirective(botId: string, directive: BotDirective) {
@@ -1616,7 +1672,26 @@ export class SectorAiDirector {
     onCreatureLostSight?: (creature: CreatureAgent) => void,
     onCreatureGiveUpSearch?: (creature: CreatureAgent) => void,
     onBotToggleDoor?: (bot: SquadBotAgent, doorId: string, open: boolean, buildingName: string) => void,
+    tacticalOpts?: {
+      activeLures?: Array<{ id: string; kind: 'flare' | 'decoy'; x: number; z: number; radius: number }>;
+      escalationSpeedMult?: number;
+      escalationDetectMult?: number;
+      holdoutTarget?: { x: number; z: number } | null;
+      playerHiddenInLocker?: boolean;
+      playerNoiseLevel?: number;
+      stunnedCreatureIds?: Set<string>;
+    },
   ): { stalkerDist: number; nearestCreature: CreatureAgent } {
+    const speedMult = Math.max(0.7, Math.min(2.0, tacticalOpts?.escalationSpeedMult ?? 1.0));
+    const baseDetectMult = Math.max(0.7, Math.min(2.0, tacticalOpts?.escalationDetectMult ?? 1.0));
+    const activeLures = tacticalOpts?.activeLures ?? [];
+    const holdoutTarget = tacticalOpts?.holdoutTarget ?? null;
+    const playerHiddenInLocker = Boolean(tacticalOpts?.playerHiddenInLocker);
+    const playerNoiseLevel = tacticalOpts?.playerNoiseLevel ?? (playerNoisy ? 68 : 28);
+    const stunnedIds = tacticalOpts?.stunnedCreatureIds;
+    const noiseFactor = 0.72 + (Math.max(0, Math.min(100, playerNoiseLevel)) / 100) * 0.56;
+    const detectMult = Math.max(0.55, Math.min(2.2, baseDetectMult * noiseFactor));
+
     // Decrement all per-target strike cooldowns
     for (const [tid, cd] of this.targetStrikeCooldowns.entries()) {
       const next = cd - dt;
@@ -1625,17 +1700,19 @@ export class SectorAiDirector {
     }
 
     // Build complete list of ALL living/injured operator targets in Sector 4 (player + bots + remote online players)
-    const allCandidates: CreatureTargetCandidate[] = [
-      {
+    // A player quietly sealed inside a metal Hiding Locker (<25 noise) cannot be visually acquired!
+    const allCandidates: CreatureTargetCandidate[] = [];
+    if (!playerHiddenInLocker || playerNoiseLevel >= 25) {
+      allCandidates.push({
         id: 'local_player',
         kind: 'player',
         name: 'You',
         x: playerPos.x,
         z: playerPos.z,
         status: playerStatus,
-        noisy: playerNoisy,
-      },
-    ];
+        noisy: playerNoisy || playerNoiseLevel >= 52,
+      });
+    }
     for (const bot of this.bots) {
       if (bot.status === 'dead') continue;
       const botSpeed = bot.vehicle.velocity.length();
@@ -1671,8 +1748,18 @@ export class SectorAiDirector {
     let nearestDist = Infinity;
 
     for (const c of this.creatures) {
+      if (c.dead) {
+        c.vehicle.velocity.set(0, 0, 0);
+        c.seek.active = false;
+        c.wander.active = false;
+        c.windupProgress = 0;
+        c.hasSightOfTarget = false;
+        continue;
+      }
+
       c.timer = Math.max(0, c.timer - dt);
       c.doorBreachCooldown = Math.max(0, c.doorBreachCooldown - dt);
+      c.staggerTimer = Math.max(0, c.staggerTimer - dt);
       const sx = c.vehicle.position.x;
       const sz = c.vehicle.position.z;
       const distToPlayer = Math.hypot(playerPos.x - sx, playerPos.z - sz);
@@ -1682,6 +1769,17 @@ export class SectorAiDirector {
         nearestCreature = c;
       }
 
+      // Electro-Arc stunned or ballistic-staggered creatures flinch in place and cannot chase/strike
+      if ((stunnedIds && stunnedIds.has(c.id)) || c.staggerTimer > 0) {
+        c.vehicle.velocity.set(0, 0, 0);
+        c.seek.active = false;
+        c.wander.active = false;
+        c.windupProgress = 0;
+        c.hasSightOfTarget = false;
+        c.scanYawOffset = Math.sin(performance.now() * 0.032) * 0.65;
+        continue;
+      }
+
       // Visual sightline acquisition: only detects operators in range AND unobstructed by walls/closed doors!
       const selected =
         c.state === 'retreat'
@@ -1689,11 +1787,22 @@ export class SectorAiDirector {
           : selectCreatureTarget(
               { id: c.id, x: sx, z: sz, currentTargetId: c.targetId },
               allCandidates,
-              21,
+              21 * detectMult,
               stealthBonus,
               claimedTargetCounts,
               visionOccluders,
             );
+
+      // Check for active Flare / Acoustic Decoy lures within radius
+      let nearestLure: { id: string; kind: 'flare' | 'decoy'; x: number; z: number; dist: number } | null = null;
+      if (activeLures.length > 0 && c.state !== 'retreat') {
+        for (const lure of activeLures) {
+          const ld = Math.hypot(lure.x - sx, lure.z - sz);
+          if (ld <= lure.radius && (!nearestLure || ld < nearestLure.dist)) {
+            nearestLure = { ...lure, dist: ld };
+          }
+        }
+      }
 
       // Check whether the creature currently has direct LOS to its locked target during windup/lunge
       let lockedTarget: CreatureTargetCandidate | null =
@@ -1719,6 +1828,17 @@ export class SectorAiDirector {
         }
       } else if (selected) {
         visibleTarget = selected.target;
+      }
+
+      // Tactical Flare / Acoustic Decoy overrides distant pursuit (> 5.5m) to draw creatures away from buildings/breakers
+      const lureOverridesTarget =
+        nearestLure !== null &&
+        c.state !== 'windup' &&
+        c.state !== 'lunge' &&
+        (!visibleTarget || Math.hypot(visibleTarget.x - sx, visibleTarget.z - sz) > 5.5);
+
+      if (lureOverridesTarget) {
+        visibleTarget = null;
       }
 
       const wasSeeing = c.hasSightOfTarget;
@@ -1751,10 +1871,32 @@ export class SectorAiDirector {
         c.scanYawOffset = 0;
         c.targetId = null;
         c.targetKind = null;
-        c.vehicle.maxSpeed = c.searchPhase === 'leaving' ? c.patrolSpeed * 1.15 : c.chaseSpeed * 1.12;
+        c.vehicle.maxSpeed = (c.searchPhase === 'leaving' ? c.patrolSpeed * 1.15 : c.chaseSpeed * 1.12) * speedMult;
         if (c.timer <= 0) {
           c.state = 'patrol';
           c.searchPhase = 'none';
+        }
+      } else if (lureOverridesTarget && nearestLure) {
+        c.state = 'investigate';
+        c.targetId = null;
+        c.targetKind = null;
+        c.targetX = nearestLure.x;
+        c.targetZ = nearestLure.z;
+        c.lastSeenX = null;
+        c.lastSeenZ = null;
+        c.searchPhase = 'none';
+        if (nearestLure.dist > 2.4) {
+          c.seek.active = true;
+          c.wander.active = false;
+          c.seek.target.set(nearestLure.x, 0, nearestLure.z);
+          c.vehicle.maxSpeed = c.chaseSpeed * 0.96 * speedMult;
+          c.scanYawOffset = 0;
+        } else {
+          // Circle / fixate around the flare or acoustic decoy
+          c.vehicle.velocity.set(0, 0, 0);
+          c.seek.active = false;
+          c.wander.active = false;
+          c.scanYawOffset = Math.sin(performance.now() * 0.005) * 0.9;
         }
       } else if (c.state === 'windup' && visibleTarget) {
         c.vehicle.velocity.set(0, 0, 0);
@@ -1766,7 +1908,7 @@ export class SectorAiDirector {
           c.timer = 1.15;
           c.seek.target.set(visibleTarget.x, 0, visibleTarget.z);
           c.seek.active = true;
-          c.vehicle.maxSpeed = c.lungeSpeed;
+          c.vehicle.maxSpeed = c.lungeSpeed * speedMult;
         }
       } else if (c.state === 'lunge' && visibleTarget) {
         c.seek.target.set(visibleTarget.x, 0, visibleTarget.z);
@@ -1781,6 +1923,7 @@ export class SectorAiDirector {
           if (visibleTarget.kind === 'player') {
             onStalkerStrike(c);
             for (const other of this.creatures) {
+              if (other.dead) continue;
               const ox = other.vehicle.position.x;
               const oz = other.vehicle.position.z;
               if (Math.hypot(ox - visibleTarget.x, oz - visibleTarget.z) < 22) {
@@ -1879,7 +2022,7 @@ export class SectorAiDirector {
         c.seek.active = true;
         c.wander.active = false;
         c.seek.target.set(visibleTarget.x, 0, visibleTarget.z);
-        c.vehicle.maxSpeed = c.chaseSpeed;
+        c.vehicle.maxSpeed = c.chaseSpeed * speedMult;
       } else if (c.lastSeenX !== null && c.lastSeenZ !== null) {
         // LINE OF SIGHT BROKEN (player hid in a room & closed the door, or ran around a building corner):
         // 1. Move to the exact spot where the target was last seen
@@ -1924,7 +2067,7 @@ export class SectorAiDirector {
             c.seek.active = true;
             c.wander.active = false;
             c.seek.target.set(c.lastSeenX, 0, c.lastSeenZ);
-            c.vehicle.maxSpeed = c.chaseSpeed * 0.88;
+            c.vehicle.maxSpeed = c.chaseSpeed * 0.88 * speedMult;
           }
         } else if (c.searchPhase === 'scanning_last_seen') {
           c.vehicle.velocity.set(0, 0, 0);
@@ -1962,6 +2105,26 @@ export class SectorAiDirector {
             onCreatureGiveUpSearch?.(c);
           }
         }
+      } else if (holdoutTarget) {
+        // Phase III Extraction Defense Holdout: anomalies converge on the active extraction zone!
+        c.state = 'investigate';
+        c.searchPhase = 'none';
+        c.scanYawOffset = 0;
+        c.targetId = null;
+        c.targetKind = null;
+        c.targetX = holdoutTarget.x;
+        c.targetZ = holdoutTarget.z;
+        const distHoldout = Math.hypot(holdoutTarget.x - sx, holdoutTarget.z - sz);
+        if (distHoldout > 7.5) {
+          c.seek.active = true;
+          c.wander.active = false;
+          c.seek.target.set(holdoutTarget.x, 0, holdoutTarget.z);
+          c.vehicle.maxSpeed = c.chaseSpeed * 0.92 * speedMult;
+        } else {
+          c.seek.active = false;
+          c.wander.active = true;
+          c.vehicle.maxSpeed = c.patrolSpeed * 1.15 * speedMult;
+        }
       } else {
         c.state = 'patrol';
         c.searchPhase = 'none';
@@ -1977,7 +2140,7 @@ export class SectorAiDirector {
           c.seek.active = false;
           c.wander.active = true;
         }
-        c.vehicle.maxSpeed = c.patrolSpeed;
+        c.vehicle.maxSpeed = c.patrolSpeed * speedMult;
       }
 
       // Exclusive door-opening rule: ONLY Flayed Goliath (canOpenDoors === true) can pry open a closed door,
@@ -2058,6 +2221,7 @@ export class SectorAiDirector {
       let botNearestCreature = nearestCreature;
       let botDistToCreature = Infinity;
       for (const c of this.creatures) {
+        if (c.dead) continue;
         const d = Math.hypot(c.vehicle.position.x - bx, c.vehicle.position.z - bz);
         if (d < botDistToCreature) {
           botDistToCreature = d;
@@ -2267,6 +2431,13 @@ export class SectorAiDirector {
       }
 
       if (!handledByShelter) {
+        const pingActive = this.activePingTarget && this.activePingTarget.expiresAt > Date.now()
+          ? this.activePingTarget
+          : null;
+        if (this.activePingTarget && !pingActive) {
+          this.activePingTarget = null;
+        }
+
         // Healthy Medic (or any healthy teammate if player isn't injured) rushes to revive an injured squad bot!
         if (injuredBot && injuredBot.id !== bot.id && playerStatus !== 'injured' && (bot.role === 'Medic' || botDistToCreature > 10)) {
           bot.seek.active = true;
@@ -2282,6 +2453,56 @@ export class SectorAiDirector {
             if (revived) {
               onBotAction(bot, 'revive', revived);
             }
+          }
+        } else if (pingActive && playerStatus !== 'injured') {
+          // Immediate AI squadmate tactical response to player's 3D world-space ping
+          const offsetAngle = bot.id === 'bot_volkov' ? 0.9 : bot.id === 'bot_kovalenko' ? -1.1 : 2.3;
+          if (pingActive.kind === 'danger') {
+            // Anomaly Here: steer wide around pinged hazard/creature coordinates
+            const dx = bx - pingActive.x;
+            const dz = bz - pingActive.z;
+            const d = Math.max(0.1, Math.hypot(dx, dz));
+            if (d < 17) {
+              const tx = Math.max(WORLD_MIN_X + 6, Math.min(WORLD_MAX_X - 6, bx + (dx / d) * 14));
+              const tz = Math.max(WORLD_MIN_Z + 6, Math.min(WORLD_MAX_Z - 6, bz + (dz / d) * 14));
+              bot.seek.active = true;
+              bot.wander.active = false;
+              bot.seek.target.set(tx, 0, tz);
+              bot.vehicle.maxSpeed = 5.4 * mods.speedMultiplier;
+            } else {
+              bot.seek.active = true;
+              bot.wander.active = false;
+              bot.seek.target.set(playerPos.x + Math.cos(offsetAngle) * 4, 0, playerPos.z + Math.sin(offsetAngle) * 4);
+              bot.vehicle.maxSpeed = 4.6 * mods.speedMultiplier;
+            }
+          } else if (pingActive.kind === 'objective') {
+            // Fix Breaker: push directly to pinged breaker and repair it
+            bot.seek.active = true;
+            bot.wander.active = false;
+            bot.seek.target.set(pingActive.x + Math.cos(offsetAngle) * 1.4, 0, pingActive.z + Math.sin(offsetAngle) * 1.4);
+            bot.vehicle.maxSpeed = 5.1 * mods.speedMultiplier;
+            if (Math.hypot(pingActive.x - bx, pingActive.z - bz) < 3.4 && bot.actionCooldown <= 0) {
+              bot.actionCooldown = 12 * mods.actionCooldownScale;
+              onBotAction(bot, 'breaker');
+            }
+          } else if (pingActive.kind === 'breach') {
+            // Cover Me: stack up on doorway / safe perimeter to cover player breach
+            const tx = pingActive.x + Math.cos(offsetAngle) * 2.8;
+            const tz = pingActive.z + Math.sin(offsetAngle) * 2.8;
+            const d = Math.hypot(tx - bx, tz - bz);
+            bot.seek.active = d > 1.8;
+            bot.wander.active = false;
+            bot.seek.target.set(tx, 0, tz);
+            bot.vehicle.maxSpeed = 5.0 * mods.speedMultiplier;
+          } else {
+            // Regroup: rally tightly around pinged rally coordinates
+            const tx = pingActive.x + Math.cos(offsetAngle) * 2.4;
+            const tz = pingActive.z + Math.sin(offsetAngle) * 2.4;
+            const d = Math.hypot(tx - bx, tz - bz);
+            bot.seek.active = d > 1.9;
+            bot.wander.active = false;
+            bot.seek.target.set(tx, 0, tz);
+            bot.vehicle.maxSpeed = 5.2 * mods.speedMultiplier;
           }
         } else if (effectiveDirective === 'evade_anomaly') {
           const dx = bx - botNearestCreature.vehicle.position.x;

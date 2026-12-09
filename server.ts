@@ -80,6 +80,7 @@ async function startServer() {
   const io = new SocketIOServer(httpServer, {
     cors: { origin: '*' },
     transports: ['websocket', 'polling'],
+    destroyUpgrade: false,
   });
 
   // Health & room listing API
@@ -572,6 +573,43 @@ async function startServer() {
       });
     });
 
+    // 3D Tactical Ping relay for 4P online co-op squad coordination
+    socket.on(
+      'tactical:ping',
+      (payload: {
+        id?: string;
+        kind?: string;
+        label?: string;
+        x?: number;
+        y?: number;
+        z?: number;
+        ttlSec?: number;
+      }) => {
+        if (!currentRoomCode) return;
+        const room = rooms.get(currentRoomCode);
+        const sender = room?.players.get(socket.id);
+        if (!room || !sender) return;
+        const validKinds = new Set(['objective', 'danger', 'breach', 'regroup']);
+        const kind = typeof payload?.kind === 'string' && validKinds.has(payload.kind) ? payload.kind : 'regroup';
+        const x = typeof payload?.x === 'number' && Number.isFinite(payload.x) ? payload.x : sender.x;
+        const y = typeof payload?.y === 'number' && Number.isFinite(payload.y) ? payload.y : sender.y;
+        const z = typeof payload?.z === 'number' && Number.isFinite(payload.z) ? payload.z : sender.z;
+        const label = String(payload?.label || 'Tactical Ping').trim().slice(0, 48);
+        const nowMs = Date.now();
+        socket.to(currentRoomCode).emit('tactical:ping', {
+          id: typeof payload?.id === 'string' ? payload.id.slice(0, 48) : `ping_${nowMs}`,
+          kind,
+          label,
+          senderName: sender.name,
+          x,
+          y,
+          z,
+          createdAt: nowMs,
+          expiresAt: nowMs + 12000,
+        });
+      },
+    );
+
     // WebRTC peer-to-peer voice signaling for spatial proximity voice chat
     socket.on('webrtc:signal', (payload: { targetId: string; signal: unknown }) => {
       if (!currentRoomCode || !payload?.targetId) return;
@@ -601,9 +639,26 @@ async function startServer() {
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    // Fast-path static game assets (3D models, textures, SFX) directly via Express
+    // so concurrent GLTF + 1K texture fetches never bottleneck Vite dev middleware.
+    app.use(
+      '/assets',
+      express.static(path.resolve(__dirname, 'public/assets'), {
+        maxAge: '1h',
+        fallthrough: true,
+      }),
+    );
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: {
+          server: httpServer,
+          path: '/__vite_hmr',
+        },
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

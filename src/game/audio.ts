@@ -633,6 +633,447 @@ export class ChernobylAudioEngine {
     this.playSample('craft', { volume: 0.52, reverb: 0.45, maxDurationSec: 1.6 });
   }
 
+  public playDynamoCrank() {
+    if (!this.initialized) this.unlock();
+    for (let i = 0; i < 3; i++) {
+      this.playSample('flashlightClick', {
+        volume: 0.36,
+        playbackRate: 1.15 + i * 0.14,
+        reverb: 0.22,
+        delaySec: i * 0.075,
+        maxDurationSec: 0.12,
+      });
+    }
+    this.playSample('geigerTick', {
+      volume: 0.28,
+      playbackRate: 1.65,
+      reverb: 0.18,
+      delaySec: 0.22,
+      maxDurationSec: 0.1,
+    });
+  }
+
+  public playTacticalPing(kind: 'danger' | 'objective' | 'regroup' | 'breach') {
+    if (!this.initialized) this.unlock();
+    const baseRate = kind === 'danger' ? 1.8 : kind === 'objective' ? 1.45 : kind === 'breach' ? 1.25 : 1.05;
+    this.playSample('geigerTick', {
+      volume: 0.34,
+      playbackRate: baseRate,
+      reverb: 0.28,
+      maxDurationSec: 0.12,
+    });
+    this.playSample('geigerClick', {
+      volume: 0.24,
+      playbackRate: baseRate * 1.18,
+      reverb: 0.28,
+      delaySec: 0.08,
+      maxDurationSec: 0.1,
+    });
+  }
+
+  public playBlowoutSiren() {
+    if (!this.initialized) this.unlock();
+    this.playSample('trainHorn', {
+      volume: 0.48,
+      playbackRate: 0.62,
+      reverb: 0.78,
+      lowpassHz: 950,
+      maxDurationSec: 3.4,
+    });
+    this.playSample('thunder', {
+      volume: 0.52,
+      playbackRate: 0.85,
+      reverb: 0.65,
+      delaySec: 0.4,
+      maxDurationSec: 3.8,
+    });
+  }
+
+  public playBlowoutWave() {
+    if (!this.initialized) this.unlock();
+    this.playSample('blastBreach', {
+      volume: 0.66,
+      playbackRate: 0.68,
+      reverb: 0.82,
+      lowpassHz: 700,
+      maxDurationSec: 3.0,
+    });
+    this.playSample('thunder', {
+      volume: 0.7,
+      playbackRate: 0.75,
+      reverb: 0.75,
+      delaySec: 0.25,
+      maxDurationSec: 4.5,
+    });
+  }
+
+  /**
+   * Plays an eerie Soviet civil-defense PA 3-tone courtyard chime (bandpass megaphone filter
+   * with concrete courtyard slapback echo + radio squelch crackle) followed by distant spoken broadcast.
+   */
+  public playPaBroadcast(announcementText: string) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    if (this.ctx && this.sfxBus && this.reverbSend) {
+      const now = this.ctx.currentTime;
+      const tones = [523.25, 659.25, 440.0]; // C5 - E5 - A4 Pripyat PA chime
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1180;
+      bp.Q.value = 2.8;
+
+      // Courtyard concrete slapback echo (0.28s delay + dampened feedback)
+      const delay = this.ctx.createDelay(1.0);
+      delay.delayTime.value = 0.28;
+      const echoGain = this.ctx.createGain();
+      echoGain.gain.value = 0.42;
+      bp.connect(this.sfxBus);
+      bp.connect(this.reverbSend);
+      bp.connect(delay);
+      delay.connect(echoGain);
+      echoGain.connect(this.sfxBus);
+      echoGain.connect(this.reverbSend);
+
+      // Brief Soviet megaphone squelch burst before chime
+      const burstLen = Math.floor(this.ctx.sampleRate * 0.14);
+      const burstBuf = this.ctx.createBuffer(1, burstLen, this.ctx.sampleRate);
+      const bCh = burstBuf.getChannelData(0);
+      for (let i = 0; i < burstLen; i++) {
+        bCh[i] = (Math.random() * 2 - 1) * 0.18 * (1 - i / burstLen);
+      }
+      const burst = this.ctx.createBufferSource();
+      burst.buffer = burstBuf;
+      burst.connect(bp);
+      burst.start(now);
+
+      tones.forEach((freq, idx) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        const t0 = now + 0.12 + idx * 0.24;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.09, t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.29);
+        osc.connect(g);
+        g.connect(bp);
+        osc.start(t0);
+        osc.stop(t0 + 0.31);
+      });
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(announcementText);
+        utter.rate = 0.88;
+        utter.pitch = 0.76;
+        utter.volume = Math.max(0.18, Math.min(0.68, this.masterVolumeSetting * this.sfxVolumeSetting * 0.62));
+        window.setTimeout(() => {
+          if (!this.muted && !this.disposed) {
+            window.speechSynthesis.speak(utter);
+          }
+        }, 780);
+      } catch {
+        // ignore speech synthesis restrictions
+      }
+    }
+  }
+
+  public playArtifactPickup() {
+    if (!this.initialized) this.unlock();
+    this.playSample('pickup', { volume: 0.45, playbackRate: 1.28, reverb: 0.42, maxDurationSec: 0.55 });
+    this.playSample('plasmaArc', { volume: 0.34, playbackRate: 1.45, reverb: 0.5, delaySec: 0.05, maxDurationSec: 0.7 });
+    this.playSample('geigerTick', { volume: 0.32, playbackRate: 1.5, reverb: 0.16, delaySec: 0.12, maxDurationSec: 0.1 });
+  }
+
+  public playRadioStaticTune(signalLock01: number) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    if (this.ctx && this.sfxBus) {
+      const now = this.ctx.currentTime;
+      const len = Math.floor(this.ctx.sampleRate * 0.16);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      const staticAmp = Math.max(0.05, 0.24 * (1 - signalLock01 * 0.72));
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * staticAmp * (1 - i / len);
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1450 + signalLock01 * 900;
+      bp.Q.value = 1.6 + signalLock01 * 2.5;
+      src.connect(bp);
+      bp.connect(this.sfxBus);
+      src.start(now);
+
+      if (signalLock01 >= 0.8) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1180, now + 0.02);
+        osc.frequency.exponentialRampToValueAtTime(1540, now + 0.11);
+        g.gain.setValueAtTime(0.0001, now + 0.02);
+        g.gain.linearRampToValueAtTime(0.08, now + 0.035);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        osc.connect(g);
+        g.connect(this.sfxBus);
+        osc.start(now + 0.02);
+        osc.stop(now + 0.14);
+      }
+    }
+  }
+
+  public playSupplyDropFlare() {
+    if (!this.initialized) this.unlock();
+    this.playSample('vehicleEngine', {
+      volume: 0.52,
+      playbackRate: 1.28,
+      reverb: 0.55,
+      lowpassHz: 1100,
+      maxDurationSec: 4.2,
+    });
+    this.playSample('plasmaArc', {
+      volume: 0.36,
+      playbackRate: 0.88,
+      reverb: 0.42,
+      delaySec: 0.5,
+      maxDurationSec: 1.6,
+    });
+    this.playSample('thunder', {
+      volume: 0.34,
+      playbackRate: 1.15,
+      reverb: 0.5,
+      delaySec: 0.3,
+      maxDurationSec: 2.6,
+    });
+  }
+
+  public playGridRouteSwitch() {
+    if (!this.initialized) this.unlock();
+    this.playSample('breakerSwitch', {
+      volume: 0.58,
+      playbackRate: 1.12,
+      reverb: 0.52,
+      maxDurationSec: 1.1,
+    });
+    this.playSample('plasmaArc', {
+      volume: 0.24,
+      playbackRate: 1.25,
+      reverb: 0.36,
+      delaySec: 0.08,
+      maxDurationSec: 0.55,
+    });
+  }
+
+  public playBandageWrap() {
+    if (!this.initialized) this.unlock();
+    this.playSample('medkit', {
+      volume: 0.44,
+      playbackRate: 0.94 + Math.random() * 0.12,
+      reverb: 0.16,
+      maxDurationSec: 0.85,
+    });
+  }
+
+  public playMimicVoiceLure(text: string, worldPos?: WorldSoundPos) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    // Distorted radio crackle + eerie low spatial anomaly undertone
+    this.playSample('geigerClick', {
+      volume: 0.34,
+      playbackRate: 0.72,
+      worldPos,
+      reverb: 0.52,
+      maxDurationSec: 0.22,
+    });
+    this.playSample('creatureGrowl', {
+      volume: 0.28,
+      playbackRate: 1.38,
+      worldPos,
+      reverb: 0.65,
+      lowpassHz: 1350,
+      delaySec: 0.12,
+      maxDurationSec: 1.2,
+    });
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 0.78;
+        utter.pitch = 0.55;
+        utter.volume = Math.max(0.14, Math.min(0.45, this.masterVolumeSetting * this.sfxVolumeSetting * 0.42));
+        utter.onerror = () => {
+          // Graceful no-op in headless/no-TTS environments
+        };
+        window.setTimeout(() => {
+          if (!this.muted && !this.disposed) {
+            try {
+              window.speechSynthesis.speak(utter);
+            } catch {
+              // ignore
+            }
+          }
+        }, 160);
+      } catch {
+        // ignore speech synthesis restrictions
+      }
+    }
+  }
+
+  public playDetectorPing(signal01: number, isVeles = false) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('geigerTick', {
+      volume: 0.16 + signal01 * 0.18,
+      playbackRate: (isVeles ? 1.35 : 1.05) + signal01 * 0.75,
+      reverb: 0.08,
+      maxDurationSec: 0.09,
+    });
+  }
+
+  public playRigActivate(classId: 'engineer' | 'medic' | 'scout') {
+    if (!this.initialized) this.unlock();
+    if (classId === 'engineer') {
+      this.playSample('plasmaArc', { volume: 0.45, playbackRate: 1.35, reverb: 0.32, maxDurationSec: 0.8 });
+      this.playSample('breakerSwitch', { volume: 0.42, playbackRate: 1.2, reverb: 0.25, delaySec: 0.06, maxDurationSec: 0.6 });
+    } else if (classId === 'medic') {
+      this.playSample('medkit', { volume: 0.52, playbackRate: 1.12, reverb: 0.28, maxDurationSec: 1.0 });
+      this.playSample('pickup', { volume: 0.35, playbackRate: 1.3, reverb: 0.22, delaySec: 0.12, maxDurationSec: 0.5 });
+    } else {
+      this.playSample('geigerClick', { volume: 0.34, playbackRate: 1.85, reverb: 0.42, maxDurationSec: 0.15 });
+      this.playSample('plasmaArc', { volume: 0.26, playbackRate: 1.65, reverb: 0.48, delaySec: 0.04, maxDurationSec: 0.65 });
+    }
+  }
+
+  public playBioScanPulse(progress01: number) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('geigerClick', {
+      volume: 0.26,
+      playbackRate: 0.95 + progress01 * 0.85,
+      reverb: 0.44,
+      maxDurationSec: 0.14,
+    });
+  }
+
+  public playPhantomVanish() {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('creatureGrowl', {
+      volume: 0.26,
+      playbackRate: 1.65,
+      reverb: 0.72,
+      lowpassHz: 1100,
+      maxDurationSec: 0.65,
+    });
+  }
+
+  public playMaintenanceSfx() {
+    if (!this.initialized) this.unlock();
+    this.playSample('boltCut', { volume: 0.36, playbackRate: 1.25, reverb: 0.24, maxDurationSec: 0.55 });
+    this.playSample('craft', { volume: 0.42, playbackRate: 1.1, reverb: 0.28, delaySec: 0.12, maxDurationSec: 0.85 });
+  }
+
+  public playGunshot(weaponId: 'makarov_pm' | 'toz34_shotgun' | 'aks74u_carbine') {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+
+    const now = this.ctx.currentTime;
+    const isShotgun = weaponId === 'toz34_shotgun';
+    const isRifle = weaponId === 'aks74u_carbine';
+    const dur = isShotgun ? 0.42 : isRifle ? 0.24 : 0.19;
+
+    // 1. High-energy ballistic crack (filtered white noise burst)
+    const sampleCount = Math.max(256, Math.floor(this.ctx.sampleRate * dur));
+    const noiseBuf = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.pow(1 - i / sampleCount, isShotgun ? 2.2 : 3.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isShotgun ? 720 : isRifle ? 1450 : 1850, now);
+    filter.Q.setValueAtTime(0.65, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(isShotgun ? 0.95 : isRifle ? 0.74 : 0.62, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noiseSrc.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+    noiseSrc.start(now);
+
+    // 2. Low-frequency barrel thump (punchy pitch-drop oscillator)
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isShotgun ? 155 : isRifle ? 210 : 260, now);
+    osc.frequency.exponentialRampToValueAtTime(isShotgun ? 32 : 48, now + (isShotgun ? 0.24 : 0.11));
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(isShotgun ? 0.85 : 0.55, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + (isShotgun ? 0.25 : 0.12));
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + (isShotgun ? 0.27 : 0.14));
+
+    // Distant Pripyat concrete echo
+    this.playSample('metalBreach', {
+      volume: isShotgun ? 0.28 : 0.14,
+      playbackRate: isShotgun ? 0.8 : 1.35,
+      reverb: 0.72,
+      delaySec: 0.05,
+      maxDurationSec: 0.45,
+    });
+  }
+
+  public playDryFire() {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('breakerSwitch', {
+      volume: 0.34,
+      playbackRate: 2.15,
+      reverb: 0.12,
+      maxDurationSec: 0.12,
+    });
+  }
+
+  public playGunReload() {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('breakerSwitch', { volume: 0.34, playbackRate: 1.45, reverb: 0.16, maxDurationSec: 0.2 });
+    this.playSample('boltCut', { volume: 0.3, playbackRate: 1.55, reverb: 0.2, delaySec: 0.26, maxDurationSec: 0.28 });
+  }
+
+  public playMutantHit(killed: boolean) {
+    if (this.muted || this.disposed) return;
+    if (!this.initialized) this.unlock();
+    this.playSample('playerHurt', {
+      volume: killed ? 0.52 : 0.34,
+      playbackRate: killed ? 0.78 : 1.15,
+      reverb: 0.28,
+      maxDurationSec: 0.45,
+    });
+    if (killed) {
+      this.playSample('creatureScreech', {
+        volume: 0.62,
+        playbackRate: 0.76,
+        reverb: 0.62,
+        delaySec: 0.05,
+        maxDurationSec: 1.4,
+      });
+    }
+  }
+
   /** Plays rich real-recorded cinematic sound design tailored to each of the 5 ending cutscenes. */
   public playEndingSfx(kind: EndingKind) {
     if (!this.initialized) this.unlock();
@@ -667,6 +1108,13 @@ export class ChernobylAudioEngine {
 
   public dispose() {
     this.disposed = true;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
     try {
       this.stormSource?.stop();
       this.droneSource?.stop();
@@ -683,3 +1131,214 @@ export class ChernobylAudioEngine {
     this.initialized = false;
   }
 }
+
+export interface CassetteProgressTelemetry {
+  progressPct: number;
+  elapsedSec: number;
+  estimatedTotalSec: number;
+  vuLevel: number; // 0..1
+}
+
+/**
+ * Standalone Soviet Micro-Cassette Tape Deck player for the Pripyat Lore Archive.
+ * Layers dual mechanical reel latch clicks, bandpass-filtered analog magnetic hiss with
+ * random tape crackles, wow/flutter LFO modulation, 50Hz mains hum, and spoken narration.
+ */
+export class CassetteTapeDeck {
+  private ctx: AudioContext | null = null;
+  private hissNode: AudioBufferSourceNode | null = null;
+  private humOsc: OscillatorNode | null = null;
+  private flutterLfo: OscillatorNode | null = null;
+  private masterGain: GainNode | null = null;
+  private fallbackTimer: number | null = null;
+  private progressInterval: number | null = null;
+
+  private playMechanicalClick(ctx: AudioContext, dest: AudioNode, pitchHz: number, delaySec = 0) {
+    const t0 = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(pitchHz, t0);
+    osc.frequency.exponentialRampToValueAtTime(75, t0 + 0.045);
+    g.gain.setValueAtTime(0.15, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.055);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(t0);
+    osc.stop(t0 + 0.06);
+  }
+
+  public play(
+    text: string,
+    onComplete: () => void,
+    onProgress?: (telemetry: CassetteProgressTelemetry) => void,
+  ) {
+    this.stop();
+
+    const wordCount = Math.max(8, text.trim().split(/\s+/).length);
+    const estimatedTotalSec = Math.max(5.5, Math.round((wordCount / 2.45) * 10) / 10);
+    const startedAtMs = Date.now();
+
+    try {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        this.ctx = ctx;
+        const master = ctx.createGain();
+        master.gain.value = 0.52;
+        master.connect(ctx.destination);
+        this.masterGain = master;
+
+        // Dual mechanical cassette latch engage clack
+        this.playMechanicalClick(ctx, master, 440, 0);
+        this.playMechanicalClick(ctx, master, 290, 0.07);
+
+        // Looping degraded magnetic tape hiss + subtle dropout crackles (3s buffer)
+        const bufLen = ctx.sampleRate * 3;
+        const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        let prev = 0;
+        for (let i = 0; i < bufLen; i++) {
+          const white = Math.random() * 2 - 1;
+          prev = prev * 0.64 + white * 0.36;
+          const crackle = Math.random() < 0.00055 ? (Math.random() * 2 - 1) * 0.85 : 0;
+          ch[i] = prev * 0.24 + crackle;
+        }
+        const hiss = ctx.createBufferSource();
+        hiss.buffer = noiseBuf;
+        hiss.loop = true;
+
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1950;
+        bp.Q.value = 1.1;
+
+        // Analog tape wow/flutter LFO modulating bandpass tone subtly
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.value = 1.9;
+        lfoGain.gain.value = 220;
+        lfo.connect(lfoGain);
+        lfoGain.connect(bp.frequency);
+        lfo.start();
+        this.flutterLfo = lfo;
+
+        const hissGain = ctx.createGain();
+        hissGain.gain.value = 0.16;
+        hiss.connect(bp);
+        bp.connect(hissGain);
+        hissGain.connect(master);
+        hiss.start();
+        this.hissNode = hiss;
+
+        // Subtle Soviet 50Hz tape motor hum
+        const hum = ctx.createOscillator();
+        const humGain = ctx.createGain();
+        hum.type = 'sine';
+        hum.frequency.value = 50;
+        humGain.gain.value = 0.028;
+        hum.connect(humGain);
+        humGain.connect(master);
+        hum.start();
+        this.humOsc = hum;
+      }
+    } catch {
+      // ignore if Web Audio unavailable
+    }
+
+    if (onProgress) {
+      this.progressInterval = window.setInterval(() => {
+        const elapsedSec = (Date.now() - startedAtMs) / 1000;
+        const progressPct = Math.min(99, (elapsedSec / estimatedTotalSec) * 100);
+        const vuLevel = Math.min(
+          1,
+          Math.max(0.15, 0.45 + Math.sin(elapsedSec * 9.5) * 0.22 + Math.cos(elapsedSec * 16.3) * 0.2 + (Math.random() - 0.5) * 0.18),
+        );
+        onProgress({ progressPct, elapsedSec, estimatedTotalSec, vuLevel });
+      }, 110);
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 0.9;
+        utter.pitch = 0.83;
+        let finished = false;
+        const finish = (withClick: boolean) => {
+          if (finished) return;
+          finished = true;
+          onProgress?.({ progressPct: 100, elapsedSec: estimatedTotalSec, estimatedTotalSec, vuLevel: 0 });
+          this.stop(withClick);
+          onComplete();
+        };
+        utter.onend = () => finish(true);
+        // Do NOT abort playback if browser TTS engine lacks voices or fires an immediate error;
+        // let the analog hiss + VU meter + synchronized transcript finish on the timed tape duration.
+        utter.onerror = () => {
+          // Graceful fallback: timed magnetic tape deck continues running until fallbackTimer completes
+        };
+        window.speechSynthesis.speak(utter);
+        this.fallbackTimer = window.setTimeout(() => finish(true), Math.max(6000, Math.round(estimatedTotalSec * 1000)));
+        return;
+      } catch {
+        // fall through to timed tape hiss playback
+      }
+    }
+
+    // Fallback when SpeechSynthesis is unavailable
+    this.fallbackTimer = window.setTimeout(() => {
+      onProgress?.({ progressPct: 100, elapsedSec: estimatedTotalSec, estimatedTotalSec, vuLevel: 0 });
+      this.stop(true);
+      onComplete();
+    }, Math.round(estimatedTotalSec * 1000));
+  }
+
+  public stop(playReleaseClick = false) {
+    if (this.fallbackTimer !== null) {
+      window.clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
+    if (this.progressInterval !== null) {
+      window.clearInterval(this.progressInterval);
+      this.progressInterval = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      this.hissNode?.stop();
+      this.humOsc?.stop();
+      this.flutterLfo?.stop();
+    } catch {
+      // ignore
+    }
+    this.hissNode = null;
+    this.humOsc = null;
+    this.flutterLfo = null;
+    if (this.ctx) {
+      const ctx = this.ctx;
+      const master = this.masterGain;
+      this.ctx = null;
+      this.masterGain = null;
+      if (playReleaseClick && master) {
+        try {
+          this.playMechanicalClick(ctx, master, 230, 0);
+          this.playMechanicalClick(ctx, master, 155, 0.055);
+          window.setTimeout(() => void ctx.close(), 120);
+          return;
+        } catch {
+          // ignore
+        }
+      }
+      void ctx.close();
+    }
+  }
+}
+

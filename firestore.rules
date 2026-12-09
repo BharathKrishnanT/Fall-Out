@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidEscapeMode(v) {
+      return v is string && v in ['truck', 'helicopter', 'railway'];
+    }
+
+    function isValidPlayMode(v) {
+      return v is string && v in ['solo', 'bots', 'multiplayer'];
+    }
+
+    function isValidDifficulty(v) {
+      return v is string && v in ['standard', 'hardcore', 'nightmare'];
+    }
+
+    function isValidOperatorClass(v) {
+      return v is string && v in ['engineer', 'medic', 'scout'];
+    }
+
+    function isValidMutators(list) {
+      return list is list
+        && list.size() <= 3
+        && list.hasOnly(['permanent_blizzard', 'blind_flashlight', 'double_stalkers']);
+    }
+
+    function isValidLoreIds(list) {
+      return list is list
+        && list.size() <= 8
+        && list.hasOnly([
+          'lore_01_turbine_shift',
+          'lore_02_workshop_welder',
+          'lore_03_geiger_anom',
+          'lore_04_motor_pool',
+          'lore_05_helipad_beacon',
+          'lore_06_metro_d4',
+          'lore_07_substation_surge',
+          'lore_08_final_evac'
+        ]);
+    }
+
+    function isValidBadges(list) {
+      return list is list
+        && list.size() <= 6
+        && list.hasOnly([
+          'ghost_of_pripyat',
+          'tesla_tactician',
+          'storm_shelter',
+          'nightmare_liquidator',
+          'speed_evac',
+          'pripyat_archivist'
+        ]);
+    }
+
+    function isValidUpgrades(list) {
+      return list is list
+        && list.size() <= 6
+        && list.hasOnly([
+          'rig_arc_capacitor',
+          'rig_stim_canister',
+          'rig_thermal_optics',
+          'gear_heavy_harness',
+          'gear_veles_blueprint',
+          'gear_reinforced_seals'
+        ]);
+    }
+
+    function isValidUserCareer(data, userId) {
+      return data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'totalRuns',
+          'totalEscapes',
+          'totalBreakersRepaired',
+          'bestEscapeSeconds',
+          'bestEscapeByDifficulty',
+          'unlockedLoreIds',
+          'unlockedBadges',
+          'extractionCredits',
+          'unlockedUpgrades',
+          'dailyCompletedDates',
+          'lastEscapeMode',
+          'lastPlayMode',
+          'lastDifficulty',
+          'lastOperatorClass',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && data.callsign is string && data.callsign.size() >= 1 && data.callsign.size() <= 32
+        && data.totalRuns is number && data.totalRuns >= 0 && data.totalRuns <= 100000
+        && data.totalEscapes is number && data.totalEscapes >= 0 && data.totalEscapes <= data.totalRuns
+        && data.totalBreakersRepaired is number && data.totalBreakersRepaired >= 0 && data.totalBreakersRepaired <= 300000
+        && data.bestEscapeSeconds is map
+        && data.bestEscapeByDifficulty is map
+        && isValidLoreIds(data.unlockedLoreIds)
+        && (!('unlockedBadges' in data) || isValidBadges(data.unlockedBadges))
+        && (!('extractionCredits' in data) || (data.extractionCredits is number && data.extractionCredits >= 0 && data.extractionCredits <= 999999))
+        && (!('unlockedUpgrades' in data) || isValidUpgrades(data.unlockedUpgrades))
+        && data.dailyCompletedDates is list && data.dailyCompletedDates.size() <= 366
+        && isValidEscapeMode(data.lastEscapeMode)
+        && isValidPlayMode(data.lastPlayMode)
+        && isValidDifficulty(data.lastDifficulty)
+        && isValidOperatorClass(data.lastOperatorClass)
+        && data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidLeaderboardRun(data) {
+      return data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'escapeMode',
+          'difficulty',
+          'operatorClass',
+          'mutators',
+          'dailyDate',
+          'escapeTimeSec',
+          'loreFoundCount',
+          'badges',
+          'isPublic',
+          'createdAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.callsign is string && data.callsign.size() >= 1 && data.callsign.size() <= 32
+        && isValidEscapeMode(data.escapeMode)
+        && isValidDifficulty(data.difficulty)
+        && isValidOperatorClass(data.operatorClass)
+        && isValidMutators(data.mutators)
+        && (!('dailyDate' in data) || data.dailyDate == null || (data.dailyDate is string && data.dailyDate.size() == 10))
+        && data.escapeTimeSec is number && data.escapeTimeSec >= 15 && data.escapeTimeSec <= 7200
+        && data.loreFoundCount is number && data.loreFoundCount >= 0 && data.loreFoundCount <= 8
+        && (!('badges' in data) || isValidBadges(data.badges))
+        && data.isPublic == true
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUserCareer(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserCareer(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid;
+      allow delete: if isOwner(userId);
+    }
+
+    match /leaderboard_runs/{runId} {
+      allow get: if resource.data.isPublic == true;
+      allow list: if resource.data.isPublic == true && request.query.limit <= 100;
+      allow create: if isSignedIn() && isValidLeaderboardRun(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
